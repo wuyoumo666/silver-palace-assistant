@@ -1,0 +1,148 @@
+from dataclasses import dataclass
+from pathlib import Path
+import math
+import numpy as np
+from PIL import Image, ImageFilter
+
+BASE = Path(__file__).resolve().parent
+RADIUS = 54
+DEG = np.deg2rad(np.arange(360))[:, None]
+RAD = np.arange(67, 94)
+Y = np.rint(95.5 - np.cos(DEG) * RAD).astype(int)
+X = np.rint(95.5 + np.sin(DEG) * RAD).astype(int)
+
+
+@dataclass(frozen=True)
+class Fix:
+    x: int
+    y: int
+    angle: int
+    score: float
+
+
+def compass(frame: Image.Image) -> int | None:
+    # 四枚罗盘字母全在同一圆周上。用暗底与两侧亮边的差值，先求出模 90 度的角度。
+    ring = np.asarray(frame, np.float32)[Y, X]
+    centers = ring[:, 10:17].mean(1)
+    sides = (ring[:, 2:6].mean(1) + ring[:, 20:24].mean(1)) / 2
+    diff = (centers - sides).reshape(4, 90).mean(0)
+    smooth = sum(np.roll(diff, i) for i in range(-5, 6)) / 11
+    angle = int(smooth.argmin())
+    if smooth[angle] > -17 or np.ptp(smooth) < 21:
+        return None
+    return angle
+
+
+def detail(im: Image.Image) -> np.ndarray:
+    blur = im.filter(ImageFilter.GaussianBlur(4))
+    return np.clip(np.asarray(im, np.float32) - np.asarray(blur, np.float32), -45, 45)
+
+
+def spectrum(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    return np.fft.rfft2(arr), np.fft.rfft2(arr * arr)
+
+
+class Matcher:
+    def __init__(self, size: int, shape: tuple[int, int]):
+        self.size, self.shape = size, shape
+        y, x = np.ogrid[:size, :size]
+        radius = np.hypot(y - (size-1)/2, x - (size-1)/2) / size
+        self.mask = ((radius < .435) & (radius > .10)).astype('f')
+        self.weight = self.transform(self.mask)
+
+    def transform(self, data: np.ndarray) -> np.ndarray:
+        return np.fft.rfft2(data, s=self.shape, axes=(0, 1)).conj()
+
+    def norm(self, power: np.ndarray) -> np.ndarray:
+        return np.sqrt(np.maximum(np.fft.irfft2(power * self.weight), self.mask.sum() * 90))
+
+    def matches(self, frame: Image.Image, angle: int, base: np.ndarray,
+                norm: np.ndarray) -> list[Fix]:
+        patch = frame.rotate(angle, Image.Resampling.BILINEAR).crop((16, 16, 176, 176))
+        data = detail(patch.resize((self.size, self.size)))
+        data = (data - (data * self.mask).sum() / self.mask.sum()) * self.mask
+        energy = np.sqrt((data * data).sum())
+        if energy < 5 * np.sqrt(self.mask.sum()):
+            return []
+        scores = np.fft.irfft2(base * self.transform(data)) / (energy * norm)
+        scores = scores[:self.shape[0]-self.size+1, :self.shape[1]-self.size+1]
+        # 同一街角附近的像素算一个候选，另找一处独立的相似地形。
+        hits = []
+        r = self.size//11
+        for _ in range(2):
+            y, x = np.unravel_index(scores.argmax(), scores.shape)
+            hits.append(Fix(int(x) + self.size//2, int(y) + self.size//2, angle, float(scores[y, x])))
+            scores[max(0,y-r):y+r+1,max(0,x-r):x+r+1] = -np.inf
+        return hits
+
+
+class Locator:
+    def __init__(self, city: Image.Image):
+        gray = city.convert('L')
+        self.coarse = Matcher(27, (512, 768))
+        self.fine = Matcher(108, (224, 224))
+        self.base, power = spectrum(detail(gray.resize((768, 512))))
+        self.norm = self.coarse.norm(power)
+        # detail 是范围在 -45 至 45 之间的整数差。只在计算定位小块时转回浮点。
+        self.city = np.pad(detail(gray).astype(np.int8), 112)
+        self.last = None
+        self.candidate: Fix | None = None
+
+    def refine(self, frame: Image.Image, x: int, y: int, angle: int) -> Fix | None:
+        base, power = spectrum(self.city[y:y+224, x:x+224].astype(np.float32))
+        hits = self.fine.matches(frame, angle, base, self.fine.norm(power))
+        if not hits or hits[0].score < .37 or hits[0].score-hits[1].score < .08:
+            return None
+        result = hits[0]
+        return Fix(x + result.x - 112, y + result.y - 112, angle, result.score)
+
+    def locate(self, image: Image.Image) -> Fix | None:
+        hit = self.search(image)
+        if hit:
+            self.last = hit
+        return hit
+
+    def track(self, image: Image.Image) -> Fix | None:
+        hit = self.search(image)
+        prev, self.candidate = self.candidate, None
+        if hit and self.last and math.hypot(hit.x-self.last.x,hit.y-self.last.y)>24:
+            if not prev or math.hypot(hit.x-prev.x,hit.y-prev.y)>10:
+                self.candidate = hit
+                return None
+        if hit:
+            self.last = hit
+        return hit
+
+    def search(self, image: Image.Image) -> Fix | None:
+        frame = image.convert('L')
+        angle = compass(frame)
+        if angle is None:
+            return None
+        angles = [angle + i * 90 for i in range(4)]
+        if self.last:
+            prev = self.last
+            angles.sort(key=lambda a: abs((a - prev.angle + 180) % 360 - 180))
+            hit = self.refine(frame, prev.x, prev.y, angles[0])
+            if hit:
+                return hit
+        # 转身或传送后重新搜全城，模糊时宁可暂时不显示。
+        hits = [h for a in angles for h in self.coarse.matches(frame,a,self.base,self.norm)]
+        hits.sort(key=lambda h:-h.score)
+        if not hits or hits[0].score < .48 or hits[0].score-hits[1].score < .06:
+            return None
+        h = hits[0]
+        return self.refine(frame, h.x * 4 + 2, h.y * 4 + 2, h.angle)
+
+
+def nearby(fix: Fix, points: list[list[int]], done: set[int], underground: bool) -> list[tuple]:
+    a = math.radians(fix.angle)
+    c, s = math.cos(a), math.sin(a)
+    found = []
+    for num, x, y, tier, area, layer in points:
+        if num in done or bool(layer) != underground:
+            continue
+        dx, dy = x / 2 - fix.x, y / 2 - fix.y
+        dist = math.hypot(dx, dy)
+        if dist <= RADIUS * 3:
+            found.append((dist, num, dx*c - dy*s, dx*s + dy*c, tier, area))
+    return sorted(found)

@@ -1,0 +1,310 @@
+import json
+import math
+import time
+from dataclasses import dataclass
+import numpy as np
+from PIL import Image
+from locator import BASE, Fix, RADIUS, nearby
+
+ICON = Image.open(BASE / 'chest.png')
+WEIGHT = np.asarray(ICON.getchannel('A'), np.float32) / 255
+WEIGHT /= WEIGHT.sum()
+TEMPLATE = np.asarray(ICON.convert('L'), np.float32)
+TEMPLATE = TEMPLATE - (WEIGHT * TEMPLATE).sum()
+TEMPLATE /= np.sqrt((WEIGHT * TEMPLATE**2).sum())
+PROMPT = np.asarray(Image.open(BASE / 'prompt.png'), np.float32)
+PROMPT = PROMPT - PROMPT.mean()
+PROMPT /= np.linalg.norm(PROMPT)
+REWARD = np.asarray(Image.open(BASE / 'reward.png'), np.float32)
+DIGITS = np.array(json.loads((BASE/'reward_digits.json').read_text('utf8')),np.float32)
+DIGITS = np.maximum(DIGITS-145,0)
+DIGITS /= np.linalg.norm(DIGITS,axis=(1,2))[:,None,None]
+
+
+def opening_prompt(image: Image.Image) -> bool:
+    # 匹配“开启宝箱”四个字，允许交互列表上下移动。
+    gray = np.asarray(image.convert('L'), np.float32)[:, 4:84]
+    views = np.lib.stride_tricks.sliding_window_view(gray, PROMPT.shape)
+    corr = np.einsum('ijkl,kl->ij', views, PROMPT)
+    i, j = np.unravel_index(corr.argmax(), corr.shape)
+    patch = views[i,j]
+    return bool(corr[i,j] > .77 * max(1050, np.linalg.norm(patch-patch.mean())))
+
+
+def reward_rows(gray: np.ndarray, template: np.ndarray) -> np.ndarray:
+    target = template - template.mean()
+    target /= np.linalg.norm(target)
+    patches = np.lib.stride_tricks.sliding_window_view(gray, target.shape)
+    corr = np.einsum('ijkl,kl->ij', patches, target)
+    power = np.einsum('ijkl,ijkl->ij', patches, patches)
+    power -= patches.sum((-1,-2))**2 / target.size
+    return corr / np.sqrt(np.maximum(power, target.size * 27**2))
+
+
+def reward_match(image: Image.Image) -> tuple[int,int,np.ndarray] | None:
+    gray = np.asarray(image.convert('L'), np.float32)
+    pairs = reward_rows(gray, REWARD)
+    marks = reward_rows(gray, REWARD[:, :12])
+    for y,x in zip(*np.where(pairs > .70)):
+        if y < 70 or y+71 >= len(pairs):
+            continue
+        if pairs[y+34:y+37, x].max() < .68:
+            continue
+        upper = marks[y-35:y-33, x].max()
+        lower = marks[y+69:y+72, x].max()
+        if upper > .60 and lower > .60 and marks[y-70:y-68,x].max() > .60:
+            return int(y),int(x),gray
+    return None
+
+
+def chest_reward(image: Image.Image) -> bool:
+    return reward_match(image) is not None
+
+
+def reward_tier(match: tuple[int,int,np.ndarray]) -> int | None:
+    # 实测排列为晶体、盎司、两行 ×2、声望。比对首位数字和紧跟的 0。
+    y,x,gray = match
+    if y < 70 or x+30 > gray.shape[1]:
+        return None
+    def glyph(row: int, col: int) -> np.ndarray:
+        a = np.maximum(gray[row+2:row+14,col:col+8]-145,0)
+        return a / max(160,float(np.linalg.norm(a)))
+    first,coins,rep = [y-70,y-35,y+70]
+    one,two,zero = DIGITS
+    def score(row: int, digit: np.ndarray, pos: int = 13) -> float:
+        return max(float((glyph(row,x+pos+i)*digit).sum()) for i in (-1,0,1))
+    if min(score(coins,zero,21),score(rep,zero,21)) < .74:
+        return None
+    if min(score(coins,one),score(rep,one)) > .86 and score(first,zero,21)<.68:
+        return 0
+    if score(first,zero,21) < .74:
+        return None
+    if min(score(first,one),score(coins,two),score(rep,two)) > .85:
+        return 1
+    same = float((glyph(coins,x+13)*glyph(rep,x+13)).sum())
+    if score(first,two)>.86 and same>.85 and max(score(coins,one),score(coins,two))<.80:
+        return 2
+    return None
+
+
+def icon_score(crop: np.ndarray) -> float:
+    # 地图定位有一两像素误差，在预计位置周围搜索图标。
+    samples = np.lib.stride_tricks.sliding_window_view(crop, (25, 25))
+    samples = samples - (samples * WEIGHT).sum((-1, -2), keepdims=True)
+    std = np.sqrt((samples**2 * WEIGHT).sum((-1, -2)))
+    score = (samples * (TEMPLATE * WEIGHT)).sum((-1, -2)) / np.maximum(std, 28)
+    return float(score.max())
+
+
+def clear_ground(patch: np.ndarray, base: np.ndarray) -> bool:
+    # 空位必须看得到原来的路面或屋顶。被箭头、任务图标等遮住时不作判断。
+    center = patch[9:26, 9:26]
+    views = np.lib.stride_tricks.sliding_window_view(base, center.shape)
+    diff = abs(views - center)
+    return bool(((diff.mean((-2,-1)) < 13) & ((diff > 38).mean((-2,-1)) < .055)).any())
+
+
+# 小地图中央约 13 像素会被角色箭头遮住，不能用这部分判断宝箱消失。
+GRID_Y, GRID_X = np.ogrid[-31.5:32,-31.5:32]
+EXPOSED = np.hypot(GRID_X, GRID_Y) > 13
+
+
+def exposed_ground(diff: np.ndarray, dx: float, dy: float) -> bool:
+    x,y = dx*80/RADIUS,dy*80/RADIUS
+    mask = EXPOSED & ((GRID_X-x)**2 + (GRID_Y-y)**2 <= 12**2)
+    visible = diff[mask]
+    # 两像素偏移就可能把一个未开图标完全压在箭头下，保留至少约四分之一的可见面积。
+    return bool(visible.size>=114 and visible.mean()<13 and (visible>38).mean()<.055)
+
+
+@dataclass
+class Evidence:
+    start: float
+    last: float
+    frames: int = 1
+
+
+class Observer:
+    def __init__(self, city: Image.Image, points: list[list[int]]):
+        self.city = city.convert('L')
+        self.points = points
+        self.empty: dict[int, Evidence] = {}
+        self.group_origin: Fix | None = None
+        self.group_clear: dict[int,Evidence] = {}
+        self.group_blocked = False
+        self.visible: dict[int, float] = {}
+        self.active: tuple[int, Fix, float, int] | None = None
+        self.opened_at: dict[int, float] = {}
+        self.pending: tuple[int, float] | None = None
+        self.reward_visible = False
+        self.tiers = {n:t for n,_,_,t,*_ in points}
+        self.candidates: tuple[int,...] = ()
+
+    def awaiting_reward(self) -> bool:
+        return self.pending is not None and time.monotonic()-self.pending[1] <= 5
+
+    def read_reward(self, image: Image.Image, prompt_visible: bool) -> int | None:
+        if not self.awaiting_reward():
+            return None
+        num, _ = self.pending
+        match = reward_match(image)
+        visible = match is not None
+        appeared = visible and not self.reward_visible
+        self.reward_visible = visible
+        if not appeared or prompt_visible:
+            return None
+        tier = reward_tier(match)
+        if len(self.candidates)>1 or tier is not None:
+            hits = [n for n in self.candidates if self.tiers[n]==tier]
+            if len(hits)!=1:
+                self.pending = None
+                return None
+            num = hits[0]
+        self.pending = self.active = None
+        self.opened_at[num] = time.monotonic()
+        return num
+
+    def classify(self, im: Image.Image, fix: Fix, dx: float, dy: float) -> str:
+        scale = 80 / RADIUS
+        x, y = round(95.5 + dx * scale), round(95.5 + dy * scale)
+        crop = im.crop((x-17, y-17, x+18, y+18))
+        patch = np.asarray(crop.convert('L'), np.float32)
+        score = icon_score(patch)
+        if score > .73:
+            return 'box'
+        if score > .58 or not 13 <= math.hypot(dx,dy) <= 17.5:
+            return 'unknown'
+        tile = self.city.crop((fix.x-54, fix.y-54, fix.x+54, fix.y+54))
+        aligned = tile.resize((160,160)).rotate(-fix.angle, Image.Resampling.BILINEAR)
+        pos = (x-28, y-28, x-3, y-3)
+        base = np.asarray(aligned.crop(pos), np.float32)
+        return 'clear' if clear_ground(patch, base) else 'unknown'
+
+    def ground_error(self, im: Image.Image, fix: Fix) -> np.ndarray:
+        # 先用箭头外侧的整块地图对齐，再在同一对齐结果下逐箱核对。
+        tile = self.city.crop((fix.x-54,fix.y-54,fix.x+54,fix.y+54))
+        aligned = tile.resize((160,160)).rotate(-fix.angle,Image.Resampling.BILINEAR)
+        base = np.asarray(aligned.crop((45,45,115,115)),np.float32)
+        patch = np.asarray(im.crop((64,64,128,128)).convert('L'),np.float32)
+        errors = abs(np.lib.stride_tricks.sliding_window_view(base,patch.shape)-patch)
+        scores = np.minimum(errors[:,:,EXPOSED],40).mean(axis=-1)
+        return errors[np.unravel_index(scores.argmin(),scores.shape)]
+
+    def check_group(self, im: Image.Image, fix: Fix, boxes: list[tuple], now: float,
+                    result: list[int]) -> None:
+        origin = self.group_origin
+        if origin is None or math.hypot(origin.x-fix.x,origin.y-fix.y)>1.5:
+            self.group_origin = fix
+            self.group_clear.clear()
+            self.group_since = now
+        diff = self.ground_error(im,fix)
+        for _,n,dx,dy,*_ in boxes:
+            if n in result:
+                continue
+            if not exposed_ground(diff,dx,dy):
+                if now-self.group_since>=1.2:
+                    self.group_blocked = True
+                self.group_clear.pop(n,None)
+                continue
+            e = self.group_clear.get(n)
+            if not e or now-e.last>.4:
+                self.group_clear[n] = Evidence(now,now)
+                continue
+            e.last = now
+            e.frames += 1
+            if e.frames>=6 and now-e.start>=1.2:
+                result.append(n)
+                self.group_clear.pop(n)
+
+    def update(self, im: Image.Image, fix: Fix, ignored: set[int],
+               hidden: list[int], prompt: Image.Image | None = None) -> list[int]:
+        now = time.monotonic()
+        result = hidden.copy()
+        self.group_blocked = False
+        if fix.score < .50:
+            self.empty.clear()
+            self.group_clear.clear()
+            self.group_origin = None
+            self.active = None
+            return result
+        local = nearby(fix,self.points,set(),False)
+        boxes = [row for row in local if row[1] not in ignored]
+        clustered = len(local)>1 and local[1][0]<=10
+        close = [row for row in boxes if row[0] <= 6]
+        # 相邻宝箱共享交互范围。只有离第一只明显更近才归到它名下。
+        unique = len(close) == 1 or (len(close) > 1 and close[1][0]-close[0][0] >= 2)
+        has_prompt = bool(close and prompt is not None and opening_prompt(prompt))
+        if has_prompt and not unique:
+            self.active = None
+            self.arm(close[0][1],now)
+            self.candidates = tuple(row[1] for row in close)
+        elif unique and prompt is not None:
+            num = close[0][1]
+            self.interaction(num, fix, has_prompt, now, result)
+            if self.pending == (num,now):
+                self.candidates = tuple(row[1] for row in close)
+        else:
+            self.active = None
+        # 小地图只有平面位置。站在箱子上方、下方或隔墙时同样没有交互提示。
+        for dist, num, dx, dy, *_ in boxes:
+            if dist > 35:
+                break
+            state = self.classify(im, fix, dx, dy)
+            if state == 'box':
+                self.visible[num] = now
+                if num in result and now-self.opened_at.get(num,-100)>4:
+                    result.remove(num)
+            if state != 'clear' or now - self.visible.get(num, -100) < 4:
+                self.empty.pop(num, None)
+                continue
+            if num in result:
+                continue
+            e = self.empty.get(num)
+            if not e or now - e.last > .4:
+                self.empty[num] = Evidence(now, now)
+                continue
+            e.frames += 1
+            e.last = now
+            if e.frames >= 4 and now - e.start >= .43:
+                result.append(num)
+                self.empty.pop(num)
+        group = [row for row in boxes if row[0]<=10]
+        if (close and clustered and fix.score>=.65 and prompt is not None
+                and not has_prompt and not self.awaiting_reward()
+                and all(now-self.visible.get(row[1],-100)>4 for row in group)):
+            self.check_group(im,fix,group,now,result)
+        else:
+            self.group_clear.clear()
+            self.group_origin = None
+        return result
+
+    def arm(self, num: int, now: float):
+        if not self.awaiting_reward():
+            self.reward_visible = False
+        self.pending = (num,now)
+        self.candidates = (num,)
+
+    def interaction(self, num: int, fix: Fix, has_prompt: bool, now: float,
+                    result: list[int]) -> None:
+        previous = self.active
+        if previous and (previous[0] != num or now - previous[2] > 1.6):
+            previous = None
+        if has_prompt:
+            self.arm(num,now)
+            self.visible[num] = now
+            if num in result:
+                result.remove(num)
+            count = previous[3] + 1 if previous and now-previous[2] < .4 else 1
+            self.active = (num, fix, now, count)
+            return
+        if not previous or previous[3] < 2:
+            self.active = None
+            return
+        old = previous[1]
+        if math.hypot(fix.x-old.x, fix.y-old.y) > 2.5:
+            self.active = None
+        elif now - previous[2] >= .70:
+            if num not in result:
+                result.append(num)
+            self.opened_at[num] = now
+            self.active = None
