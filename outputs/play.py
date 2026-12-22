@@ -3,6 +3,7 @@ import ctypes
 import os
 import math
 from navigation import METRES
+from capture import game_window
 import time
 import win32con as wc
 import win32gui as gui
@@ -20,6 +21,7 @@ class Play:
         self.approach: tuple[int,float] | None = None
         self.previewed: set[int] = set()
         self.scene_id = None
+        self.quest_shown = None
         self.frame = None
         self.hint = ''
         self.reconnect = 0.
@@ -45,6 +47,8 @@ class Play:
         self.r.motion.cancel()
         self.r.guide.hide()
         self.hwnd = hwnd
+        if not hwnd:
+            self.r.tracker.current = self.r.tracker.step = self.r.tracker.last_goal = None
         self.locate_until = time.monotonic()+3 if hwnd else 0.
         if hwnd and self.r.live:
             self.target = None
@@ -65,6 +69,7 @@ class Play:
             self.job = None
         self.focus(None)
         self.previewed.clear()
+        self.quest_shown = None
         self.target = self.pending_game = None
         self.switching = False
         self.keys.register(0)
@@ -97,9 +102,8 @@ class Play:
         self.focus(None)
         self.nav_mask = None
         r.status = '已暂停' if r.fix else '等待游戏'
-        r.scan_session += 1
+        r.reset_scan()
         r.last_frame = None
-        r.tracker.lock = None
         r.ui.return_bar()
         r.ui.expanded = True
         r.slide(from_game=True)
@@ -124,8 +128,8 @@ class Play:
         width,height = r.p(242),r.p(40)
         r.cv.configure(width=width,height=height,bg=r.ui.KEY)
         r.position(width,height)
-        r.ui.tile(0,0,242,40,'#23242c',20,outline='#6c614f',bottom='#1a1b21',glint=(255,250,240,36))
-        r.label(121,20,'点击进入菜单   ·   或按 Alt+Tab',12.5,'#efe3cc','center',True)
+        r.ui.tile(0,0,242,40,'#121215',20,outline='#34343c',bottom='#09090b',glint=(255,255,255,34))
+        r.label(121,20,'点击进入菜单   ·   或按 Alt+Tab',12.5,'#f4f4f5','center',True)
         r.ui.area(0,0,242,40,self.accept_pending,radius=20)
         self.window(None)
 
@@ -148,8 +152,7 @@ class Play:
         hwnd = self.target
         if not hwnd or gui.GetForegroundWindow()!=self.panel():
             return
-        if not (gui.IsWindow(hwnd) and gui.GetClassName(hwnd)=='UnrealWindow' and
-                gui.GetWindowText(hwnd).strip().lower()=='silverpalace'):
+        if not (gui.IsWindow(hwnd) and game_window(hwnd)):
             self.target = None
             r.ui.return_bar()
             r.render()
@@ -269,6 +272,8 @@ class Play:
     def targets(self):
         r = self.r
         first = r.boxes[0][1] if r.boxes and r.status=='已定位' and r.fix and r.fix.score>=.5 else None
+        if self.peek=='quest':
+            first = None  # 攻略与路线首站可以不同，不能把首站误标成已收。
         return first,r.done[-1] if r.done else None
 
     def check(self,mask:int|None,now:float):
@@ -297,8 +302,11 @@ class Play:
             self.toggle()
             return
         if action in ('map','detail'):
-            self.peek = None if self.peek==action else action
+            mode = 'quest' if action=='detail' and r.book.tracked() else action
+            self.peek = None if self.peek==mode else mode
             self.until = now+(7 if action=='map' else 15)
+            if mode=='quest':
+                self.quest_shown = (r.tracker.current,r.tracker.step)
         elif action=='view':
             self.peek = None
             self.mode = {'精简':'仅箭头','仅箭头':'隐藏','隐藏':'精简'}.get(self.mode,'精简')
@@ -347,6 +355,26 @@ class Play:
         limit = 18 if self.peek=='scene' and self.scene_id==n else 12
         return n if d*METRES<=limit else None
 
+    def preview_quest(self) -> bool:
+        r = self.r
+        n = r.book.tracked()
+        if not n:
+            if self.peek=='quest':
+                self.peek = None
+            if self.hwnd:
+                self.quest_shown = None
+            return False
+        key = (n,r.tracker.step)
+        if (self.hwnd and r.hud and self.mode=='精简' and not self.pending_game
+                and self.peek in (None,'quest','scene') and not self.hint and not r.reward_active()
+                and key!=self.quest_shown):
+            # 任务名仍在但步骤文字暂时消失时，不重复弹出同一份攻略。
+            if not self.quest_shown or self.quest_shown[0]!=n or key[1] is not None:
+                self.quest_shown = key
+                self.peek,self.until = 'quest',time.monotonic()+8
+                self.approach = None
+        return self.peek=='quest'
+
     def preview_scene(self):
         n = self.nearby_scene()
         if self.peek=='scene' and self.scene_id!=n:
@@ -365,6 +393,10 @@ class Play:
             self.peek,self.scene_id,self.until = 'scene',n,now+6
 
     def expire(self):
+        tracker = self.r.tracker
+        if tracker.current and time.monotonic()-tracker.seen>5:
+            tracker.current = tracker.step = tracker.last_goal = None
+            self.r.last_drawn = None
         if self.peek and time.monotonic()>=self.until:
             self.peek = None
             self.r.last_drawn = None

@@ -36,25 +36,30 @@ def check(r,scale):
     r.ui.switch_input('手柄')
     r.render()
     r.root.update()
+    click(r,88,201)
+    assert r.ui.page=='显示' and r.motion.job
+    settle(r)
+    r.escape(None)
+    settle(r)
     click(r,90,258)
     assert r.motion.job and r.motion.dy>0
     assert r.motion.local(r.p(50),r.p(30))==(r.p(50)/scale,r.p(30)/scale)
     # 特意点第一行下缘。若没换算动画偏移，这里会改到下一行。
-    r.press(SimpleNamespace(x=r.p(400),y=r.p(266)+r.motion.dy))
+    r.press(SimpleNamespace(x=r.p(400),y=r.p(168)+r.motion.dy))
     assert r.pad.edit=='map' and not r.motion.job
     r.escape(None)
-    click(r,136,210)
+    click(r,136,99)
     assert r.motion.job and r.motion.shift<0
     start=time.perf_counter()
     while time.perf_counter()-start<.05:
         r.root.update()
         time.sleep(.002)
     x=r.cv.coords('thumb')[0]
-    click(r,57,210)
+    click(r,57,99)
     assert abs(r.cv.coords('thumb')[0]-x)<2
     frames=[settle(r)]
     for i in range(10):
-        click(r,136 if i%2==0 else 57,210)
+        click(r,136 if i%2==0 else 57,99)
     frames.append(settle(r))
     r.escape(None)
     frames.append(settle(r))
@@ -65,7 +70,9 @@ def check(r,scale):
     assert r.motion.job and r.ui.group=='采集材料'
     frames.append(settle(r))
     r.escape(None)
-    click(r,271,213)
+    click(r,271,255)
+    settle(r)
+    click(r,344,320)
     frames.append(settle(r))
     click(r,450,62)
     assert r.book.tab=='分区'

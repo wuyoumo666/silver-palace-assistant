@@ -148,7 +148,7 @@ def live_tasks():
     assert r.inferred==[103045] and 110139 in r.keep
     r.save([grid])
     click(210,94)
-    assert '其他  1' in labels()
+    assert '手动与导入  1' in labels() and '识别与推测  1' in labels()
     click(538,149)
     assert not r.done and json.loads(g['SAVE'].read_text())==[]
     click(36,31)

@@ -2,45 +2,53 @@
 
 Windows 桌面助手，可离线查地图、看任务攻略，也能根据游戏小地图估算所在街区和附近目标。支持手柄与键鼠同时操作。
 
-## 本地资源
+## 首次使用
 
-**这是源码仓库。单独克隆后不能直接启动。** 请从自己的本地备份将下表中的文件放回 `outputs/`。不要把游戏账号、个人截图或邮箱文件放进仓库。
+1. 在 Windows 上安装带 Tk 的 Python 3.14，将项目解压到自己可写的目录。在项目根目录打开 PowerShell，运行以下命令安装依赖。
 
-| 用途 | 文件或目录 |
-| --- | --- |
-| 地图和路线 | `city.png`、`streets_tiles.zip`（保持压缩）、`roads.json`、`districts.json` |
-| 目标与任务 | `chests.json`、`explore.json`、`gucia.json`、`quests.json`、`objectives.json` |
-| 识别模板 | `chest.png`、`prompt.png`、`reward.png`、`reward_digits.json` |
-| 实景图和楼层图 | `atlas/`、`puzzles/` |
+   ```powershell
+   python -m pip install -r requirements.txt
+   ```
 
-## 启动
+2. 双击 [启动寻宝雷达.cmd](outputs/启动寻宝雷达.cmd)，或运行 `python -B -X utf8 outputs/radar.pyw`。
+3. 点击 **从作者 GitHub 下载并导入**。助手从 [Gucia Library 原仓库](https://github.com/Mercynuonuo/gucia-library-map) 下载地图包（约 175 MB），校验后自动进入悬浮栏。网络不方便时，也可选择作者的 ZIP 或含 `data.js` 和 `assets` 的文件夹。
 
-使用带 Tk 的 Python 3.14。在项目根目录打开 PowerShell，运行以下命令。
+只有选择在线导入才会下载地图。以后直接离线启动，开箱和任务的文字识别需要 Windows 简体中文 OCR 和 Windows PowerShell。素材及数据不随本仓库提供，请遵守[原作者的授权说明](https://github.com/Mercynuonuo/gucia-library-map#数据素材与第三方组件)。
 
-```powershell
-python -m pip install -r requirements.txt
-python -B -X utf8 outputs/radar.pyw
-```
+## 导入范围与更新
 
-如果 Python 3.14 安装在当前用户的默认目录，也可以双击 [启动寻宝雷达.cmd](outputs/启动寻宝雷达.cmd)。任务文字识别依赖 Windows 简体中文 OCR 和 Windows PowerShell。
+- 包含地表和室内地图、点位、入口、实景图、区域边界、相对高度及地图包中的任务提示。支持小地图定位、直线指引和手动标记。具体数量随作者版本变化。
+- 仅导入地图包即可用文字识别记录地表普通宝箱。原包缺少主街路网和补充攻略索引，无法沿街绕行或自动匹配任务步骤。游戏账号的历史记录不会自动导入。
+- 地图保存在 `outputs/library-map/`，存档和快捷键在 `outputs/library-user/`。要更新，退出助手后把新版 ZIP 或地图文件夹拖到启动脚本上，也可运行 `python -B -X utf8 outputs/radar.pyw --import-library` 重新选择来源。更新只替换导入的地图。
+- 已有旧版本地资料的电脑，正常启动继续使用旧版资料和存档。用上述拖放或命令可单独体验 Library 版。可通过「更多设置 → 导出进度 / 导入进度」在两套存档间转移已确认的收集项。请勿混用两套 progress.json。
 
 ## 使用
 
-- 点「展开 → 离线地图」查看地图，点「任务攻略」查看接取条件与步骤。
-- 「宝箱探查」和「当前区域」可分别关闭。实时识别每次启动默认关闭，启用前请阅读[使用说明](outputs/寻宝雷达使用说明.txt)中的账号风险。
+- 开启「实时识别」和「宝箱探查」后，助手先在附近读到「开启宝箱」，随后在 6 秒内读到至少两种新奖励才会记录。单独路过、只有奖励或提示消失都不会触发文字确认。多个候选中，只有三项数值完整且唯一匹配精工箱时才按文字记录。拿不准时请手动标记。
+- 文字识别区会跟随小地图适配 80% 至 120% 的界面缩放。没有模板时不根据小地图图标消失推测旧箱。记录可在「更多设置 → 记录与恢复」撤销。
+- 本机的 `outputs/` 内有 `chest.png`、`prompt.png`、`reward.png` 和 `reward_digits.json` 时，两种地图模式共用这四个模板。开启实时识别和宝箱探查后，助手自动校准小地图和开箱提示（界面缩放 80% 至 120%），无需采集个人模板。相邻宝箱无法区分时，请手动核对。模板不随仓库同步。
+
+- 点「展开菜单 → 筛选目标 → 街区任务」，勾选「差事」或「轶闻」并应用筛选。开启识别后，在游戏里追踪任务即可。灵动岛会在识别到新任务或新步骤时展开攻略，8 秒后收起。按「查看攻略」可以重看。只识别到任务名时显示步骤列表，不猜进度。
+- 关闭实时识别后，可从「更多设置」打开「离线地图」手选起点，或进「离线任务簿」查接取条件和步骤。
+- 在「悬浮窗显示与样式」里可切换指引样式与配色，分别开关宝箱探查、区域名和常驻方向指引。实时识别每次启动默认关闭，启用前请阅读[使用说明](outputs/寻宝雷达使用说明.txt)中的账号风险。
 - 拖动悬浮栏可以调整位置。拖至小地图左侧会吸附为竖栏，点击减号可最小化到任务栏。
-- 在「快捷键与悬浮」中设置操作。长按「标记当前目标」一秒记录已领，「换一个目标」只会跳过。
-- 进度、按键和本地回放截图不随仓库同步。雷达无法读取账号历史，识别结果可在「记录与恢复」核对。
+- 在「快捷键设置」中绑定手柄和键鼠操作。长按「标记当前目标」一秒记录已领，「换一个目标」只会跳过。
+- 进度、按键和本地回放截图不随仓库同步。雷达无法读取账号历史，点「查记录、撤销误记」可以核对记录，点「找回」让目标重新显示。
 
 ## 本地验证
 
-补齐上述资源后，从项目根目录运行以下独立测试。窗口测试需要 Windows 桌面。部分回放脚本需要未随仓库分发的个人样本。
+在项目根目录运行以下测试。第一条无需地图包，第二条用原包在临时目录测试全新安装。第三条需要已导入的地图和 Windows 简体中文识别。窗口测试需要 Windows 桌面，其他旧版回放脚本另需对应的本机资料。
 
 ```powershell
-python -B -X utf8 work/test_gamepad.py
-python -B -X utf8 work/test_tracking.py
+python -B -X utf8 work/test_library.py
+python -B -X utf8 work/test_library.py "D:\Downloads\gucia-library-map-main.zip"
+python -B -X utf8 work/test_chest_ocr.py
 ```
 
-## 资料来源
+## 资料来源与许可
 
-地图、实景与攻略参考 [Gucia Library · Hyperlayer](https://gucia-library.pages.dev/)、[Gucia 地图项目](https://github.com/Mercynuonuo/gucia-library-map)、[SilverPalace.life](https://silverpalace.life/zh-hans/map/) 和 [白银之城 Wiki](https://sp.csxylic.com/commissions/31083/)。本项目为非官方工具，第三方资料的权利归各自权利人。
+地图、实景与攻略参考 [Gucia Library · Hyperlayer](https://gucia-library.pages.dev/)、[Gucia 地图项目](https://github.com/Mercynuonuo/gucia-library-map)、[SilverPalace.life](https://silverpalace.life/zh-hans/map/) 和 [白银之城 Wiki](https://sp.csxylic.com/commissions/31083/)。
+
+- **独立非官方项目**：本工具为非官方开源工具，与游戏官方及上述第三方项目无从属或官方合作关系。
+- **代码许可**：本仓库自身源码、说明与测试代码采用 [MIT License](LICENSE) 开源。
+- **素材与数据范围**：本仓库不包含任何第三方地图、图片或点位数据。MIT 许可仅适用于本仓库自有代码与文档，不覆盖用户自行导入的第三方地图包、数据文件及游戏美术素材，相关权利归各自权利人所有。

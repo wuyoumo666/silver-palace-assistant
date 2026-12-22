@@ -17,6 +17,8 @@ class Roads:
     def __init__(self):
         self.links: dict[Point,dict[Point,float]] = {}
         self.edges: list[Edge] = []
+        if not (BASE/'roads.json').is_file():
+            return
         for line in json.loads((BASE/'roads.json').read_text('utf8')):
             points = [(x*4,y*4) for x,y in zip(line[::2],line[1::2])]
             for a,b in zip(points,points[1:]):
@@ -58,7 +60,7 @@ class Roads:
     @lru_cache(maxsize=64)
     def path(self, start: Point, end: Point) -> tuple[Point,...]:
         direct = math.dist(start,end)
-        if direct<32:
+        if not self.edges or direct<32:
             return ()
         d1,first,edge = self.nearest(start)
         d2,last,finish = self.nearest(end)

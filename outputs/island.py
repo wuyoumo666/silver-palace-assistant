@@ -1,4 +1,4 @@
-"""游戏内灵动岛。只在目标或画面变化时绘制，开合时复用图层。"""
+"""游戏内 Cult UI 风格纯黑圆润灵动岛。只在目标或画面变化时绘制，开合时复用图层。"""
 from functools import lru_cache
 import math
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -9,11 +9,19 @@ from locator import BASE
 from navigation import distance
 from roads import length_of
 from quests import QUESTS, zones
-from theme import BG, TEXT, MINT, MINT_HI, GOLD, GOLD_HI, DIM, MUTED, INK, round_image, render_divider
+from theme import round_image, render_divider
 
-EDGE = (255, 250, 240, 28)
-KEYCAP_BG = (38, 40, 48, 228)
-KEYCAP_EDGE = (145, 142, 138, 125)
+# 游戏内灵动岛：Cult UI 圆润胶囊造型 + 柔雾深灰香槟金配色
+BG = '#16171b'
+TEXT = '#e5e3de'
+DIM = '#999792'
+MUTED = '#6d6c68'
+EMERALD = '#94c9ae'
+EMERALD_HI = '#b8e0cb'
+AMBER = '#ecc984'
+AMBER_HI = '#faeccb'
+INK = '#1b1a17'
+EDGE = (217, 194, 152, 34)
 WIDTH = 344
 
 
@@ -33,7 +41,7 @@ def photo(key: str, width: int, height: int):
 
 @lru_cache(maxsize=48)
 def icon(size: int, angle: int, kind: str):
-    """4x 超采样矢量图标，边缘无锯齿且带细腻层次。"""
+    """4x 超采样极简矢量图标（Cult UI Dynamic Island 风格）。"""
     s = 4
     n = max(16, size) * s
     im = Image.new('RGBA', (n, n), (0, 0, 0, 0))
@@ -41,33 +49,28 @@ def icon(size: int, angle: int, kind: str):
     p = lambda x: round(x * n / 40)
 
     if kind == 'ok':
-        # 柔雾香槟光晕 + 温润徽章 + 清脆对勾
-        d.ellipse((p(6.5), p(6.5), p(33.5), p(33.5)), fill=(217, 194, 152, 34))
-        d.ellipse((p(9), p(9), p(31), p(31)), fill=GOLD, outline=GOLD_HI, width=max(1, p(1)))
-        d.line([p(i) for i in (14.2, 20.4, 18.2, 24.4, 26.2, 16.0)], INK, max(2, p(2.5)), joint='curve')
+        # Cult UI 招牌清透翡翠绿成功圆徽章
+        d.ellipse((p(6.5), p(6.5), p(33.5), p(33.5)), fill=(52, 211, 153, 36))
+        d.ellipse((p(9.5), p(9.5), p(30.5), p(30.5)), fill=EMERALD)
+        d.line([p(i) for i in (14.4, 20.4, 18.2, 24.2, 26.0, 16.2)], INK, max(2, p(2.5)), joint='curve')
     elif kind == 'search':
-        d.ellipse((p(8.5), p(8.5), p(31.5), p(31.5)), outline=(217, 194, 152, 58), width=max(1, p(1.3)))
-        d.ellipse((p(11.5), p(11.5), p(28.5), p(28.5)), outline=GOLD, width=max(2, p(1.9)))
-        for deg in (0, 90, 180, 270):
-            rad = math.radians(deg)
-            d.line((p(20 + 9.5 * math.cos(rad)), p(20 + 9.5 * math.sin(rad)),
-                    p(20 + 13.0 * math.cos(rad)), p(20 + 13.0 * math.sin(rad))), GOLD_HI, max(1, p(1.3)))
-        d.ellipse((p(17.6), p(17.6), p(22.4), p(22.4)), fill=GOLD_HI)
+        d.ellipse((p(9.5), p(9.5), p(30.5), p(30.5)), outline=(255, 255, 255, 72), width=max(1, p(1.5)))
+        d.ellipse((p(12.2), p(12.2), p(27.8), p(27.8)), outline=TEXT, width=max(2, p(1.8)))
+        d.ellipse((p(17.8), p(17.8), p(22.2), p(22.2)), fill=TEXT)
     elif kind == 'near':
-        d.ellipse((p(6), p(6), p(34), p(34)), fill=(217, 194, 152, 30))
-        d.ellipse((p(8.8), p(8.8), p(31.2), p(31.2)), outline=(18, 19, 23, 210), width=max(2, p(4.2)))
-        d.ellipse((p(9.6), p(9.6), p(30.4), p(30.4)), outline=GOLD, width=max(2, p(2.2)))
-        d.ellipse((p(15.4), p(15.4), p(24.6), p(24.6)), fill=GOLD_HI, outline=(18, 19, 23, 220), width=max(1, p(1.0)))
-        d.ellipse((p(18.2), p(18.2), p(21.8), p(21.8)), fill='#faf7f2')
+        d.ellipse((p(6), p(6), p(34), p(34)), fill=(52, 211, 153, 34))
+        d.ellipse((p(9.5), p(9.5), p(30.5), p(30.5)), outline=EMERALD, width=max(2, p(2.2)))
+        d.ellipse((p(15.6), p(15.6), p(24.4), p(24.4)), fill=EMERALD_HI)
+        d.ellipse((p(18.2), p(18.2), p(21.8), p(21.8)), fill='#ffffff')
     else:
-        # 温润低饱和香槟双面指针
+        # 温润香槟金双面指针（高清晰且柔和）
         c, sn = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         shape = ((0, -14.8), (-10.6, 11.4), (0, 6.2), (10.6, 11.4))
         pts = [(p(20 + x * c - y * sn), p(20 + x * sn + y * c)) for x, y in shape]
-        d.line(pts + [pts[0]], (16, 17, 21, 215), max(2, p(3.6)), joint='curve')
-        d.polygon(pts, fill='#ecc984')
-        d.polygon([pts[0], pts[2], pts[3]], fill='#faeccb')
-        d.line([pts[0], pts[2]], '#c9a664', max(1, p(0.85)))
+        d.line(pts + [pts[0]], (9, 9, 11, 225), max(2, p(3.6)), joint='curve')
+        d.polygon(pts, fill=AMBER)
+        d.polygon([pts[0], pts[2], pts[3]], fill=AMBER_HI)
+        d.line([pts[0], pts[2]], '#cfa866', max(1, p(0.85)))
     return im.resize((size, size), Image.Resampling.LANCZOS)
 
 
@@ -98,36 +101,36 @@ class Island:
         if not text:
             return arrow
         title, _, value = text.partition('   ')
-        accent = GOLD_HI if close and '密码' not in title else GOLD
+        accent = EMERALD_HI if close and '密码' not in title else AMBER_HI if '密码' in title else '#e4e4e7'
         extra = font(p(14.5), True).getlength(value) / self.scale + 25 if value else 0
         space = min(WIDTH - 62 - extra, font(p(13.5), True).getlength(title) / self.scale + 2)
         width = 62 + space + extra
         im = Image.new('RGBA', (p(width), p(40)), (0, 0, 0, 0))
         im.paste(arrow, (p(4), 0), arrow)
         d = ImageDraw.Draw(im)
-        self.label(d, 44, 19.5, title, 13.5, GOLD_HI if success else TEXT, True, limit=space)
+        self.label(d, 44, 19.5, title, 13.5, EMERALD_HI if success else TEXT, True, limit=space)
         if value:
             x = 44 + space + 11
-            d.line((p(x), p(13), p(x), p(27)), (255, 255, 255, 42), max(1, p(1)))
+            d.line((p(x), p(13), p(x), p(27)), (255, 255, 255, 38), max(1, p(1)))
             self.label(d, width - 16, 19.5, value, 14.5, accent, True, 'rm')
         return im
 
     def rail(self, head: Image.Image, text: str, width: int, height: int) -> Image.Image:
         p = self.p
-        im = Image.new('RGBA',(width,height))
+        im = Image.new('RGBA', (width, height))
         d = ImageDraw.Draw(im)
-        d.rounded_rectangle((0,0,width-1,height-1),min(width//3,p(15)),
-                            fill=(25,26,32,242),outline=(176,153,118,204))
-        x = width/self.scale/2
-        z = height/self.scale
-        title,_,value = text.partition('   ')
-        area,_,title = title.rpartition(' · ')
-        arrow = head.crop((p(4),0,p(44),p(40)))
-        im.alpha_composite(arrow,((width-arrow.width)//2,p(3)))
-        for y,line,color in ((.33,area,GOLD),(.48,title,TEXT),(.62,value.split('  ')[0],GOLD_HI)):
-            self.label(d,x,z*y,line, min(12,x*.4),color,True,'mm',x*2-4)
-        d.line((p(8),height-p(25),width-p(8),height-p(25)),EDGE)
-        self.label(d,x,z-13,'−',16,DIM,anchor='mm')
+        d.rounded_rectangle((0, 0, width - 1, height - 1), min(width // 3, p(16)),
+                            fill=(11, 11, 13, 240), outline=(255, 255, 255, 42))
+        x = width / self.scale / 2
+        z = height / self.scale
+        title, _, value = text.partition('   ')
+        area, _, title = title.rpartition(' · ')
+        arrow = head.crop((p(4), 0, p(44), p(40)))
+        im.alpha_composite(arrow, ((width - arrow.width) // 2, p(3)))
+        for y, line, color in ((.33, area, DIM), (.48, title, TEXT), (.62, value.split('  ')[0], AMBER_HI)):
+            self.label(d, x, z * y, line, min(12, x * .4), color, True, 'mm', x * 2 - 4)
+        d.line((p(8), height - p(25), width - p(8), height - p(25)), EDGE)
+        self.label(d, x, z - 13, '−', 16, DIM, anchor='mm')
         return im
 
     def map_image(self, r, rows: list) -> Image.Image:
@@ -145,23 +148,21 @@ class Island:
         im = r.streets.transform((w, h), Image.Transform.PERSPECTIVE, coeff,
                                  Image.Resampling.BILINEAR, fillcolor=BG)
         d = ImageDraw.Draw(im, 'RGBA')
-        d.rectangle((0, 0, w, h), (12, 13, 16, 48))
+        d.rectangle((0, 0, w, h), (9, 9, 11, 46))
         center = w // 2, h // 2
 
         def xy(x, y):
             return round(w / 2 + x * zoom), round(h / 2 + y * zoom)
 
         if points:
-            d.polygon([xy(*v) for v in points], (244, 199, 107, 40), GOLD, max(1, p(1.8)))
+            d.polygon([xy(*v) for v in points], (236, 201, 132, 36), AMBER, max(1, p(1.8)))
         goal = xy(*rows[0][2:4])
         route = [xy(*v) for v in r.walk] or [center, goal]
-        # 三层柔和发光路线
-        d.line(route, (10, 16, 24, 210), max(2, p(4.5)), joint='curve')
-        d.line(route, (244, 199, 107, 90), max(2, p(3.2)), joint='curve')
-        d.line(route, GOLD, max(1, p(2.0)), joint='curve')
+        d.line(route, (9, 9, 11, 210), max(2, p(4.5)), joint='curve')
+        d.line(route, AMBER, max(1, p(2.1)), joint='curve')
         if r.walk:
             for a, b in (route[:2], route[-2:]):
-                d.line([a, b], (158, 178, 198, 200), max(1, p(1.8)))
+                d.line([a, b], (180, 180, 190, 200), max(1, p(1.8)))
         used = [goal, center]
         for i in reversed(range(len(rows))):
             x, y = xy(*rows[i][2:4])
@@ -169,19 +170,15 @@ class Island:
                 continue
             used.append((x, y))
             if not i and math.dist(goal, center) < p(19):
-                d.ellipse((x - p(13), y - p(13), x + p(13), y + p(13)), outline=(244, 199, 107, 90), width=max(1, p(3)))
-                d.ellipse((x - p(10), y - p(10), x + p(10), y + p(10)), outline=GOLD, width=max(1, p(2.2)))
+                d.ellipse((x - p(10), y - p(10), x + p(10), y + p(10)), outline=AMBER, width=max(1, p(2.2)))
                 continue
             r_dot = p(10.5)
-            if not i:
-                d.ellipse((x - p(13.5), y - p(13.5), x + p(13.5), y + p(13.5)), fill=(244, 199, 107, 56))
-            d.ellipse((x - r_dot, y - r_dot, x + r_dot, y + r_dot), TEXT if i else GOLD, INK, max(1, p(1.5)))
+            d.ellipse((x - r_dot, y - r_dot, x + r_dot, y + r_dot), TEXT if i else AMBER, INK, max(1, p(1.5)))
             d.text((x, y), str(i + 1), INK, font=font(p(12), True), anchor='mm')
         x, y = center
-        d.ellipse((x - p(10), y - p(10), x + p(10), y + p(10)), fill=(235, 240, 248, 62))
-        d.ellipse((x - p(5.8), y - p(5.8), x + p(5.8), y + p(5.8)), '#f0f3f8', INK, max(1, p(1.8)))
-        d.ellipse((x - p(2), y - p(2), x + p(2), y + p(2)), GOLD)
-        return round_image(im, p(11), border=(255, 245, 224, 58), corners=True)
+        d.ellipse((x - p(9.5), y - p(9.5), x + p(9.5), y + p(9.5)), fill=(255, 255, 255, 52))
+        d.ellipse((x - p(5.6), y - p(5.6), x + p(5.6), y + p(5.6)), '#ffffff', INK, max(1, p(1.6)))
+        return round_image(im, p(14), border=(255, 255, 255, 34))
 
     def nearby(self, r, im, d) -> int:
         p = self.p
@@ -196,20 +193,20 @@ class Island:
         entry = ENTRIES.get(r.atlas.entry)
         x, y = (entry['x'], entry['y']) if entry else (spot.x, spot.y)
         title = '入口' if entry else '目标'
-        self.label(d, 327, 152, f'{title}   {int(x * 2)}, {int(y * 2)}', 11.5, MINT, True, 'rm')
+        self.label(d, 327, 152, f'{title}   {int(x * 2)}, {int(y * 2)}', 11.5, '#d4d4dc', True, 'rm')
         for i, (dist, n, *_) in enumerate(rows):
             y = 183 + i * 31
             if i == 0:
-                d.rounded_rectangle((p(14), p(y - 13), p(330), p(y + 13)), p(7),
-                                    fill=(217, 194, 152, 20), outline=(217, 194, 152, 46), width=max(1, p(1)))
-            color = GOLD if i == 0 else TEXT
+                d.rounded_rectangle((p(14), p(y - 13), p(330), p(y + 13)), p(9),
+                                    fill=(255, 255, 255, 16))
+            color = TEXT if i == 0 else '#d4d4dc'
             name = '地下入口' if r.atlas.entry else r.plan.spots[n].name
             key = r.atlas.entry or INFO.get(n, {}).get('id', '')
-            self.label(d, 22, y, f'0{i + 1}', 11.5, GOLD if i == 0 else MUTED, True)
+            self.label(d, 22, y, f'0{i + 1}', 11.5, AMBER if i == 0 else MUTED, True)
             self.label(d, 49, y, name, 12.5, color, i == 0, limit=135)
             self.label(d, 193, y, key, 10.5, DIM, limit=65)
             value = distance(length_of(r.walk)) if i == 0 and r.walk else distance(dist)
-            self.label(d, 322, y, value, 12.5, color, True, 'rm')
+            self.label(d, 322, y, value, 12.5, AMBER_HI if i == 0 else DIM, True, 'rm')
         return 173 + len(rows) * 31
 
     def details(self, r, im, d) -> int:
@@ -224,10 +221,10 @@ class Island:
         if n in QUESTS:
             q = QUESTS[n]
             if 'bounds' in q:
-                self.label(d, 17, y, '在地图标注范围内查找', 13, MINT, True)
+                self.label(d, 17, y, '在地图标注范围内查找', 13, TEXT, True)
                 self.label(d, 17, y + 28, q['clue'])
                 return y + 50
-            self.label(d, 17, y, '接取    ' + q['role'], 13, MINT, True)
+            self.label(d, 17, y, '接取    ' + q['role'], 13, TEXT, True)
             lines = q['steps']
             step = r.tracker.step if n == r.tracker.current else None
             if step is None:
@@ -235,35 +232,35 @@ class Island:
         else:
             pic = photo(key, p(316), p(168)) if key else None
             if pic:
-                framed = round_image(pic, p(10), border=(255, 245, 224, 58), corners=True)
+                framed = round_image(pic, p(13), border=(255, 255, 255, 34))
                 im.alpha_composite(framed, ((im.width - framed.width) // 2, p(25)))
                 y += round(framed.height / self.scale) + 12
             if r.atlas.entry:
-                self.label(d, 17, y, '先去入口 ' + key + '   ·   ' + FLOORS[info['floor']]['label'], 13, GOLD, True)
+                self.label(d, 17, y, '先去入口 ' + key + '   ·   ' + FLOORS[info['floor']]['label'], 13, AMBER_HI, True)
                 return y + 22
             other = r.plan.mechanisms.get(n)
             if other and other not in r.done:
                 s = r.plan.spots[other]
             if s.name not in GUIDES:
                 tip = info.get('hint') or s.tip or f'目标坐标    {int(s.x * 2)}, {int(s.y * 2)}'
-                self.label(d, 17, y, '开箱密码    ' + s.code if s.code else tip, 13.5, GOLD, True, limit=310)
+                self.label(d, 17, y, '开箱密码    ' + s.code if s.code else tip, 13.5, AMBER_HI, True, limit=310)
                 return y + 22
-            self.label(d, 17, y, s.name, 13.5, GOLD, True)
+            self.label(d, 17, y, s.name, 13.5, TEXT, True)
             lines = GUIDES[s.name]
         for i, line in enumerate(lines):
             y += 28
             active = i == step
             if active:
-                d.rounded_rectangle((p(14), p(y - 12), p(330), p(y + 12)), p(6),
-                                    fill=(244, 199, 107, 26), outline=(244, 199, 107, 78), width=max(1, p(1)))
-            d.rounded_rectangle((p(17), p(y - 8.5), p(34), p(y + 8.5)), p(4),
-                                fill=(244, 199, 107, 56) if active else (255, 255, 255, 18))
-            self.label(d, 25.5, y, str(i + 1), 10.5, GOLD_HI if active else DIM, True, 'mm')
-            self.label(d, 42, y, line, 12.5, GOLD_HI if active else TEXT, active, limit=286)
+                d.rounded_rectangle((p(14), p(y - 12), p(330), p(y + 12)), p(8),
+                                    fill=(255, 255, 255, 18))
+            d.rounded_rectangle((p(17), p(y - 8.5), p(34), p(y + 8.5)), p(5),
+                                fill=(255, 255, 255, 28) if active else (255, 255, 255, 14))
+            self.label(d, 25.5, y, str(i + 1), 10.5, TEXT if active else DIM, True, 'mm')
+            self.label(d, 42, y, line, 12.5, TEXT if active else '#d4d4dc', active, limit=286)
         return y + 22
 
     def _draw_keycaps(self, d, y: int, shared_str: str, items: list[tuple[str, str]]):
-        """底部快捷键用精致圆角键帽呈现，替代纯文本拼接。"""
+        """轻盈半透磨砂键帽。"""
         p = self.p
         f_key = font(p(10.5), True)
         f_lbl = font(p(11), False)
@@ -290,9 +287,8 @@ class Island:
         cy = y + 20
         for kind, text, w in tokens:
             if kind == 'cap':
-                # 轻盈柔和的半透磨砂键帽胶囊
-                d.rounded_rectangle((p(x), p(cy - 9.2), p(x + w), p(cy + 9.2)), p(5.5),
-                                    fill=(50, 51, 60, 215), outline=(146, 142, 136, 92), width=max(1, p(1)))
+                d.rounded_rectangle((p(x), p(cy - 9.2), p(x + w), p(cy + 9.2)), p(6),
+                                    fill=(255, 255, 255, 22), outline=(255, 255, 255, 36), width=max(1, p(1)))
                 self.label(d, x + w / 2, cy, text, 10.5, TEXT, True, 'mm')
             elif kind == 'sep':
                 self.label(d, x + w / 2, cy, text, 10.5, MUTED, True, 'mm')
@@ -312,25 +308,50 @@ class Island:
             return None
         if pic is None:
             return None
-        framed = round_image(pic, p(10), border=(255, 245, 224, 58), corners=True)
+        framed = round_image(pic, p(13), border=(255, 255, 255, 34))
         im = Image.new('RGBA', (p(328), framed.height + p(34)))
         im.alpha_composite(framed, ((im.width - framed.width) // 2, 0))
         d = ImageDraw.Draw(im)
         y = framed.height / self.scale + 16
         area = r.areas[r.plan.spots[n].area]
-        self.label(d, 17, y, area + '  ·  ' + key, 11.5, GOLD, True)
+        self.label(d, 17, y, area + '  ·  ' + key, 11.5, TEXT, True)
         self.label(d, 311, y, '机关实景' if n < 0 else '宝箱实景', 11.5, DIM, anchor='rm')
         return im
 
+    def quest_body(self, r) -> Image.Image:
+        q = QUESTS[r.tracker.current]
+        step = r.tracker.step
+        steps = q['steps']
+        if step is None:
+            rows = [(str(i + 1), line) for i, line in enumerate(steps)]
+        else:
+            rows = [('当前', steps[step])]
+            if step + 1 < len(steps):
+                rows.append(('接着', steps[step + 1]))
+        p = self.p
+        im = Image.new('RGBA', (p(WIDTH), p(35 + 27 * len(rows))))
+        d = ImageDraw.Draw(im)
+        caption = '已识别任务名，步骤待确认' if step is None else '游戏内追踪'
+        self.label(d, 17, 12, q['kind'] + '  ·  ' + caption, 11, DIM)
+        for i, (tag, line) in enumerate(rows):
+            y = 39 + i * 27
+            active = step is not None and i == 0
+            self.label(d, 17, y, tag, 11, AMBER_HI if active else DIM, True)
+            size = 12.5 if font(p(12.5), active).getlength(line) <= p(280) else 12
+            self.label(d, 51, y, line, size, TEXT, active, limit=280)
+        return im
+
     def body(self, r, mode: str) -> Image.Image | None:
+        if mode == 'quest':
+            return self.quest_body(r)
         if mode == 'scene':
             return self.scene(r)
         p = self.p
         im = Image.new('RGBA', (p(WIDTH), p(410)), (0, 0, 0, 0))
         d = ImageDraw.Draw(im)
         y = self.nearby(r, im, d) if mode == 'map' else self.details(r, im, d)
-        div = render_divider(p(312), p(9), diamond=True)
-        im.alpha_composite(div, (p(16), p(y - 4)))
+        div = render_divider(p(312), p(5), mode='dark')
+        im.alpha_composite(div, (p(16), p(y - 2)))
         other = ('detail', '攻略') if mode == 'map' else ('map', '地图')
         keys = r.pad.keys
         actions = [(mode, '收起'), other, ('skip', '换目标')]

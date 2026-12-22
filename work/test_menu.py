@@ -9,7 +9,7 @@ import win32api
 import win32gui as gui
 import win32con as wc
 from preview_ui import create
-from test_bar import click,settle
+from test_bar import click,settle,labels
 from gamepad import Controls,BUTTONS
 from locator import Fix
 
@@ -28,7 +28,7 @@ def preferences(r):
     pad.listen(48)
     pad.listen(0)
     assert pad.keys['menu']==48
-    click(r,132,210)
+    click(r,132,99)
     click(r,208,478)
     keys = r.play.keys
     event = SimpleNamespace(keycode=119,state=0)
@@ -36,7 +36,7 @@ def preferences(r):
         keys.press(event)
         keys.held.clear()
         assert pad.bindings['键盘']['menu']==631
-        click(r,218,272)
+        click(r,218,177)
         keys.press(event)
         keys.held.clear()
         assert pad.listening and pad.bindings['键盘']['map']==0 and '已用于' in pad.message
@@ -195,7 +195,10 @@ def windows(r,g):
                 click(r,220,30)
                 assert p.target==parent and not p.switching
             settle(r)
-            assert r.ui.expanded and r.ui.selection==(284,83,84,36)
+            assert r.ui.expanded and r.ui.selection==(16,76,352,88)
+            assert r.ui.hit(38,135)[4]==r.ui.hit(325,108)[4]==r.ui.filters
+            assert r.ui.hit(185,31)[4]==p.resume and labels(r).count('返回游戏')==1
+            assert '菜单 / 回游戏' not in labels(r) and '改键  ›' not in labels(r)
             assert r.root.focus_get()==r.cv
             r.cv.event_generate('<KeyPress-Return>')
             r.cv.event_generate('<KeyRelease-Return>')
@@ -207,12 +210,11 @@ def windows(r,g):
             p.menu_input(BUTTONS['B'])
             p.menu_input(0)
             assert r.ui.floating
-            # 从筛选向下依次经过快捷键提示、查看定位和快捷键设置。
-            for _ in range(2):
+            # 首页只保留一个改键入口，从目标卡向下两次即可到达。
+            for action in (r.ui.display,r.ui.controller):
                 p.menu_input(BUTTONS['↓'])
                 p.menu_input(0)
-            p.menu_input(BUTTONS['↓'])
-            p.menu_input(0)
+                assert r.ui.hit(*r.ui.selection[:2])[4]==action
             p.menu_input(BUTTONS['A'])
             p.menu_input(0)
             assert r.ui.page=='手柄',r.ui.page

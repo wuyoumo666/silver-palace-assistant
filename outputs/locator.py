@@ -1,10 +1,13 @@
 from dataclasses import dataclass
 from pathlib import Path
 import math
+import sys
 import numpy as np
 from PIL import Image, ImageFilter
 
-BASE = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent
+LIBRARY = ROOT / 'library-map'
+BASE = ROOT if (ROOT/'chests.json').is_file() and '--import-library' not in sys.argv else LIBRARY
 RADIUS = 54
 DEG = np.deg2rad(np.arange(360))[:, None]
 RAD = np.arange(67, 94)

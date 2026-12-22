@@ -49,7 +49,8 @@ def check_guide():
         total,dx,dy = r.next_turn()
         assert dx<0 and dy==0 and total>r.boxes[0][0]
         assert r.describe(r.boxes[0]).startswith('向左  沿街')
-        assert any(r.cv.itemcget(i,'fill')==g['GOLD'] and not r.cv.itemcget(i,'dash')
+        # 地图路线使用固定金色，独立于深浅主题的文字颜色。
+        assert any(r.cv.itemcget(i,'fill')=='#f0cc7c' and not r.cv.itemcget(i,'dash')
                    for i in r.cv.find_all() if r.cv.type(i)=='line')
         r.live,r.status = True,'已定位'
         r.play.focus(42)

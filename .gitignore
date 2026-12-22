@@ -1,6 +1,7 @@
 # 只纳入源码、说明和测试。个人进度、设置、截图和邮件留在本机。
 /*
 !/.gitignore
+!/LICENSE
 !/README.md
 !/requirements.txt
 !/outputs/

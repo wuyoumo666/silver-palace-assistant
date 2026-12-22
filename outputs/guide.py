@@ -146,17 +146,16 @@ def compose(head: Image.Image, body: Image.Image | None, progress: float, plain:
     stroke = max(1, round(h / 40))
     still = p_raw in (0.0, 1.0)
 
-    # 柔雾烟熏玻璃外壳：柔和低对比、细腻通透，不生硬刺眼
+    # Cult UI 灵动岛造型 + 柔雾深灰香槟金配色
     im = make_surface(
         width,
         height,
         radius,
-        fill=(34, 35, 42, alpha_top),
-        fill_bottom=(22, 23, 28, alpha_bot),
-        outline=(198, 190, 176, round(112 + 20 * p)),
-        outline_bottom=(104, 102, 100, round(66 + 14 * p)) if still else None,
-        glint=(255, 250, 240, round(46 + 14 * p)),
-        glow=(224, 206, 174, 26) if still else None,
+        fill=(24, 25, 31, alpha_top),
+        fill_bottom=(17, 18, 23, alpha_bot),
+        outline=(217, 194, 152, round(54 + 18 * p)),
+        outline_bottom=(229, 227, 222, round(24 + 10 * p)) if still else None,
+        glint=(239, 227, 204, round(34 + 12 * p)),
         stroke=stroke,
         oversample=2 if still else 1,
     )
@@ -249,8 +248,8 @@ class Guide:
         x, y, w, h = r.frame_rect
         scale = min(2.0, max(0.9, min(w / 1760, h / 990)))
         ui = Island(scale)
-        mode = r.play.peek if r.fix and r.boxes else None
-        area = r.current_area() if text and r.play.mode!='仅箭头' else ''
+        mode = r.play.peek if r.play.peek == 'quest' or (r.fix and r.boxes) else None
+        area = r.current_area() if text and r.play.mode!='仅箭头' and mode!='quest' else ''
         key = (text, dx, dy, r.frame_rect, area)
         changed = key != self.key
         now = time.perf_counter()
@@ -273,7 +272,7 @@ class Guide:
             self.key = key
 
         if mode:
-            ids = (r.boxes[0][1],) if mode == 'scene' else tuple(row[1] for row in r.boxes[:3])
+            ids = () if mode == 'quest' else tuple(row[1] for row in r.boxes[:1 if mode == 'scene' else 3])
             content = (mode, scale, ids, r.atlas.entry, r.tracker.current, r.tracker.step,
                        r.fix if mode == 'map' else None, r.play.device)
             if self.content != content:

@@ -1,7 +1,6 @@
 """菜单切页只移动现有画布元素，不改变窗口焦点或透明度。"""
 import time
 from PIL import Image, ImageTk
-from theme import BG, SIDE
 from quests import KINDS
 
 Rect = tuple[int,int,int,int]
@@ -31,13 +30,13 @@ def screen(r) -> tuple | None:
 def region(old:tuple,new:tuple,width:int) -> tuple[Rect,int,int]:
     name = new[0]
     if name=='首页':
-        return (10,68,374,372),0,-9
+        return (10,68,374,322),0,-9
     if old[0]!=name and not {old[0],name}<= {'地图','任务'}:
         return (2,61,width-2,586),0,14
     if name=='筛选':
         return (193,119,605,468),0,10
     if name=='手柄':
-        return (2,230,616,586),14 if new[1]=='键鼠' else -14,0
+        return (2,123,616,586),14 if new[1]=='键鼠' else -14,0
     if name=='记录':
         forward = new[1]=='其他' if old[1]!=new[1] else new[2]>old[2]
         return (2,116,616,526),14 if forward else -14,0
@@ -105,12 +104,16 @@ class PageMotion:
             self.shift = round(previous[0]-self.thumb[0])
         self.offset = 0
         self.duration = .19 if old[0]!=self.view[0] else .16
-        self.tint = SIDE if self.bounds[0]==275 else BG
-        # 同一张窄色片横向平铺，淡入时无需分配整窗位图。
-        w = (c-a)//8
-        self.shade = ImageTk.PhotoImage('RGBA',(w,d-b))
-        for i in range(8):
-            cv.create_image(a+i*w,b,image=self.shade,anchor='nw',tags='veil')
+        # 大面积半透明叠加在高分屏上会拖慢重绘，保留位移和选项滑动。
+        if (c - a) * (d - b) <= 720_000:
+            pal = self.r.pal
+            self.tint = pal['side'] if self.bounds[0]==275 else pal['bg']
+            w = (c-a)//8
+            self.shade = ImageTk.PhotoImage('RGBA',(w,d-b))
+            for i in range(8):
+                cv.create_image(a+i*w,b,image=self.shade,anchor='nw',tags='veil')
+            if cv.find_withtag('chrome'):
+                cv.tag_raise('chrome')
         self.start = time.perf_counter()
         self.step()
 
@@ -120,10 +123,11 @@ class PageMotion:
         t = min(1.,(now-self.start)/self.duration)
         remaining = (1-t)**3 * (1+3*t)
         x,y = (round(n*remaining) for n in self.travel)
-        cv.move('incoming',x-self.dx,y-self.dy)
-        self.dx,self.dy = x,y
+        if (x,y) != (self.dx,self.dy):
+            cv.move('incoming',x-self.dx,y-self.dy)
+            self.dx,self.dy = x,y
         offset = round(self.shift*remaining)
-        if self.shift:
+        if self.shift and offset!=self.offset:
             cv.move('thumb',offset-self.offset,0)
             self.offset = offset
         if self.shade:

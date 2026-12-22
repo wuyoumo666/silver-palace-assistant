@@ -38,7 +38,7 @@ def preferences():
     click(92,258)
     assert r.ui.page=='手柄'
     pad.listen(0)
-    click(435,252)
+    click(435,152)
     assert pad.edit=='map'
     pad.listen(BUTTONS['A'])
     pad.listen(0)
@@ -54,17 +54,25 @@ def preferences():
     pad.listen(BUTTONS['R3'])
     pad.listen(0)
     assert not pad.edit and pad.keys['map']==alt
+    click(62,29)
+    click(88,201)
+    assert r.ui.page=='显示'
     click(410,83)
     saved=Controls(pad.path)
     assert saved.keys==pad.keys and saved.mode=='仅箭头'
-    click(557,258)
+    click(62,29)
+    click(92,258)
+    click(557,152)
     assert pad.keys['map']==0
-    click(387,206)
+    click(387,99)
     assert pad.keys==DEFAULT
-    click(535,211)
+    click(535,99)
     assert not pad.enabled and not Controls(pad.path).enabled
-    click(535,211)
+    click(535,99)
+    click(62,29)
+    click(88,201)
     click(319,87)
+    assert Controls(pad.path).mode=='精简'
     click(62,29)
     assert r.ui.page=='首页'
     click(286,259)

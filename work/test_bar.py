@@ -40,7 +40,10 @@ def drawer(r,g):
     assert not r.live and not r.tick_job
     click(r,315,30)
     settle(r)
-    assert '离线地图' in labels(r) and '任务攻略' in labels(r)
+    assert '离线地图' not in labels(r) and '任务攻略' not in labels(r)
+    assert r.ui.hit(296,210)[4]==r.ui.display
+    assert '悬浮窗显示与样式' in labels(r) and '快捷键设置' in labels(r)
+    assert '显示区域名' not in labels(r) and '宝箱探查' not in labels(r)
     r.press(SimpleNamespace(x=r.p(60),y=r.p(20)))
     r.drag(SimpleNamespace(x_root=25,y_root=15))
     assert r.origin[1]==0
@@ -55,10 +58,14 @@ def drawer(r,g):
     assert r.ui.page=='记录'
     click(r,51,32)
     assert r.ui.expanded and r.ui.floating
-    click(r,68,210)
+    click(r,275,255)
+    assert '离线地图' in labels(r) and '柔雾深色' not in labels(r)
+    click(r,490,320)
     assert '用截图定位' in labels(r)
     click(r,45,28)
-    click(r,296,210)
+    click(r,275,255)
+    assert '离线任务簿  ›' in labels(r)
+    click(r,344,320)
     assert r.book.tab and not r.ui.page
     click(r,48,22)
     click(r,326,98)
@@ -110,7 +117,8 @@ def replay(r,g):
         r.root.after_cancel(r.tick_job)
         settle(r)
         assert 'LB + RB' in labels(r)
-        click(r,74,210)
+        assert '查看定位  ›' in labels(r)
+        click(r,74,305)
         assert r.ui.inspecting and '已暂停' in labels(r)
         r.tick_job=r.root.after(5000,r.tick)
         tick(image)

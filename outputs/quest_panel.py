@@ -5,12 +5,8 @@ from functools import partial
 from pathlib import Path
 from navigation import distance
 from quests import KINDS, QUESTS, QIDS, PHASES, Journal, close_enough, position, totals, zones
-from theme import (
-    BG, SIDE, PANEL, TILE, SLOT, ACTIVE, ACTIVE_EDGE, GOLD_EDGE,
-    BORDER, EDGE, TEXT, DIM, MUTED, MINT, MINT_HI, GOLD, GOLD_HI,
-)
 
-PAGES = {'附近': '任务列表', '分区': '分区统计', '进度': '我的进度'}
+PAGES = {'附近': '任务列表', '分区': '分区统计', '进度': '主线与声望'}
 FILTERS = ('未完成', '可尝试', '全部', '已完成')
 
 
@@ -79,6 +75,8 @@ class QuestPanel:
         n = self.r.atlas.target
         near = n in QUESTS and self.r.fix and close_enough(n, self.r.fix, self.log.step(n))
         self.dismissed = n if near else None
+        if self.auto and self.current == self.tracked():
+            self.dismissed = self.current
         self.tab = ''
         self.auto = False
         self.r.atlas.expanded = False
@@ -97,8 +95,27 @@ class QuestPanel:
         self.reveal = False
         self.tab = '任务卡'
 
+    def tracked(self) -> int | None:
+        r = self.r
+        n = r.tracker.current
+        if r.live and n in QUESTS and n not in r.done and QUESTS[n]['kind'] in r.plan.selected:
+            return n
+        return None
+
     def track(self):
         r = self.r
+        if r.live and r.play.hwnd and r.play.mode == '完整面板':
+            n = self.tracked() if r.hud else None
+            if self.auto and self.current != n and (n or QUESTS[self.current]['kind'] in KINDS[:2]):
+                self.tab, self.auto = '', False
+            if n:
+                if self.dismissed != n:
+                    self.dismissed = None
+                    if not (r.panel or r.compact or self.tab):
+                        self.show(n, True)
+                return
+            if r.atlas.target in QUESTS and QUESTS[r.atlas.target]['kind'] in KINDS[:2]:
+                return
         n = r.atlas.target
         if n != self.dismissed or (n in QUESTS and r.fix.score >= .5 and
                                     not close_enough(n, r.fix, self.log.step(n))):
@@ -148,15 +165,19 @@ class QuestPanel:
             if not self.log.missing(chosen, self.done):
                 self.r.choose(chosen)
 
-    def button(self, x, y, w, h, label, fn, active=False, color=MINT, size=11, radius=8):
+    def button(self, x, y, w, h, label, fn, active=False, color=None, size=11, radius=10):
         style = 'on' if active else ''
         if label in ('地图指引', '附近指引') or label == '标记完成' and self.r.plan.pinned == self.current:
             style = 'primary'
-        if '↗' in label or label == '×':
+        if '↗' in label:
             style = 'quiet'
+        if label == '×':
+            style = 'circle'
         self.r.ui.button(x, y, w, h, label, fn, style, size, radius=radius)
 
-    def line(self, x, y, value, width=27, color=DIM, size=11):
+    def line(self, x, y, value, width=27, color=None, size=11):
+        if color is None:
+            color = self.r.pal['dim']
         for i in range(0, len(value), width):
             self.r.label(x, y, value[i:i + width], size, color)
             y += 17
@@ -164,22 +185,21 @@ class QuestPanel:
 
     def draw(self):
         r = self.r
+        p = r.pal
         self.buttons = []
-        r.rect(274, 0, 344, 588, SIDE)
-        r.ui.header_bg(275, 0, 343, 42)
         if self.tab == '任务卡':
-            self.button(285, 5, 104, 32, '‹  返回列表', partial(self.switch, '附近'), size=12)
+            self.button(285, 5, 104, 32, '‹  返回列表', partial(self.switch, '附近'), size=12, radius=16)
         else:
-            r.label(290, 21, '街区任务簿', 14.5, TEXT, bold=True)
-        r.label(566, 21, f'已记 {len(self.done & QUESTS.keys())} / {len(QUESTS)}', 10.5, MINT, 'e', True)
-        self.button(580, 4, 33, 34, '×', self.close, size=17)
+            r.label(290, 21, '街区任务簿', 14.5, p['text'], bold=True)
+        r.label(566, 21, f'已记 {len(self.done & QUESTS.keys())} / {len(QUESTS)}', 10.5, p['dim'], 'e', True)
+        r.ui.button(581, 7, 28, 28, '×', self.close, 'circle', 16, radius=14)
         if self.tab != '任务卡':
-            r.ui.tile(283, 46, 326, 35, SLOT, 10, outline=EDGE, tags='track')
+            r.ui.tile(283, 46, 326, 35, p['slot'], 17, tags='track')
             for i, (key, name) in enumerate(PAGES.items()):
                 r.ui.button(286 + i * 108, 48, 104, 31, name, partial(self.switch, key),
-                            'on' if self.tab == key else 'quiet', 12, radius=8, tab=True)
+                            'on' if self.tab == key else 'quiet', 12, radius=15, tab=True)
         {'附近': self.list_page, '任务卡': self.card, '分区': self.regions, '进度': self.settings}[self.tab]()
-        r.label(446, 575, 'Gucia Library  ·  SilverPalace.life  ·  白银之城 Wiki', 9.5, MUTED, 'center')
+        r.label(446, 575, 'Gucia Library  ·  SilverPalace.life  ·  白银之城 Wiki', 9.5, p['muted'], 'center')
 
     def change_filter(self):
         self.filter = (self.filter + 1) % len(FILTERS)
@@ -198,34 +218,35 @@ class QuestPanel:
 
     def list_page(self):
         r = self.r
+        p = r.pal
         for i, k in enumerate(('人物', *KINDS)):
-            label = '人物任务' if k == '人物' else k
+            label = '差事与轶闻' if k == '人物' else k
             active = self.kind == k
-            r.label(326 + i * 81, 100, label, 12, GOLD_HI if active else DIM, 'center', active)
+            r.label(326 + i * 81, 100, label, 12, p['text'] if active else p['dim'], 'center', active)
             if active:
-                r.ui.tile(304 + i * 81, 113, 44, 3, GOLD, 2)
+                r.ui.tile(306 + i * 81, 113, 40, 2.5, p['accent'], 2, outline=None)
             self.buttons.append((286 + i * 81, 84, 77, 34, partial(self.select_kind, k)))
         name = '全城' if self.area is None else r.areas[self.area] + ' ×'
-        self.button(286, 121, 92, 26, name, partial(self.region, None) if self.area is not None else partial(self.switch, '分区'), radius=7)
-        self.button(383, 121, 83, 26, FILTERS[self.filter] + ' ›', self.change_filter, radius=7)
+        self.button(286, 121, 92, 26, name, partial(self.region, None) if self.area is not None else partial(self.switch, '分区'), radius=13)
+        self.button(383, 121, 83, 26, FILTERS[self.filter] + ' ›', self.change_filter, radius=13)
         rows = self.list_rows()
         pages = max(1, math.ceil(len(rows) / 7))
         self.page = min(self.page, pages - 1)
         self.index = rows[self.page * 7:self.page * 7 + 7]
-        r.label(514, 134, f'{len(rows)} 项', 10.5, MUTED, 'e')
+        r.label(514, 134, f'{len(rows)} 项', 10.5, p['muted'], 'e')
         if self.filter == 3:
-            self.button(521, 121, 85, 26, '看未完成', self.change_filter, True, radius=7)
+            self.button(521, 121, 85, 26, '看未完成', self.change_filter, True, radius=13)
         else:
-            self.button(521, 121, 85, 26, '附近指引', self.follow, True, radius=7)
+            self.button(521, 121, 85, 26, '附近指引', self.follow, True, radius=13)
         for i, (_, _, n, status) in enumerate(self.index):
             self.list_row(i, n, status)
         if not rows:
-            r.ui.tile(316, 276, 260, 72, PANEL, 12, outline=EDGE)
-            r.label(446, 312, '这里没有符合条件的任务', 12, DIM, 'center')
-        self.button(286, 506, 78, 29, '‹ 上一页', partial(setattr, self, 'page', (self.page - 1) % pages), radius=8)
-        r.label(446, 520, f'{self.page + 1} / {pages}', 11, DIM, 'center')
-        self.button(528, 506, 78, 29, '下一页 ›', partial(setattr, self, 'page', (self.page + 1) % pages), radius=8)
-        r.label(446, 553, '点任务看攻略  ·  附近指引会在靠近时展开任务卡', 10, MUTED, 'center')
+            r.ui.tile(316, 276, 260, 72, p['panel'], 16)
+            r.label(446, 312, '这里没有符合条件的任务', 12, p['dim'], 'center')
+        self.button(286, 506, 78, 29, '‹ 上一页', partial(setattr, self, 'page', (self.page - 1) % pages), radius=14)
+        r.label(446, 520, f'{self.page + 1} / {pages}', 11, p['dim'], 'center')
+        self.button(528, 506, 78, 29, '下一页 ›', partial(setattr, self, 'page', (self.page + 1) % pages), radius=14)
+        r.label(446, 553, '点任务看攻略  ·  附近指引会在靠近时展开任务卡', 10, p['muted'], 'center')
 
     def list_rows(self):
         fix = self.r.fix
@@ -247,40 +268,42 @@ class QuestPanel:
 
     def list_row(self, i, n, status):
         r = self.r
+        p = r.pal
         q = QUESTS[n]
         y = 155 + 49 * i
-        bar_col = GOLD if status == '缺前置' else MUTED if status == '待核对' else MINT
-        r.ui.tile(286, y, 320, 45, PANEL, 9)
-        r.rect(287, y + 13, 2, 19, bar_col)
-        r.label(299, y + 15, q['title'][:16], 12.5, TEXT, bold=True)
-        r.label(299, y + 33, f"{r.areas[q['area']]}  ·  {q['kind']}", 10.5, DIM)
-        r.label(576, y + 15 if r.fix else y + 22.5, status, 10.5, bar_col, 'e', status != '待核对')
-        r.label(597, y + 22, '›', 16, MINT, 'e')
+        dot_col = p['gold'] if status == '缺前置' else p['muted'] if status == '待核对' else p['mint']
+        r.ui.tile(286, y, 320, 45, p['panel'], 13)
+        r.cv.create_oval(*map(r.p, (295, y + 19.5, 300, y + 24.5)), fill=dot_col, outline='')
+        r.label(308, y + 15, q['title'][:16], 12.5, p['text'], bold=True)
+        r.label(308, y + 33, f"{r.areas[q['area']]}  ·  {q['kind']}", 10.5, p['dim'])
+        r.label(576, y + 15 if r.fix else y + 22.5, status, 10.5, dot_col, 'e', status != '待核对')
+        r.label(597, y + 22, '›', 15, p['muted'], 'e')
         if r.fix:
-            r.label(576, y + 33, distance(self.index[i][0]), 10, DIM, 'e')
+            r.label(576, y + 33, distance(self.index[i][0]), 10, p['dim'], 'e')
         self.buttons.append((286, y, 320, 45, partial(self.show, n)))
 
     def regions(self):
         r = self.r
+        p = r.pal
         rows = totals(self.done)
-        r.label(291, 100, '各区剩余', 12.5, TEXT, bold=True)
+        r.label(291, 100, '各区剩余', 12.5, p['text'], bold=True)
         for j, k in enumerate(KINDS):
-            r.label(432 + 72 * j, 100, k, 11, MINT, 'center', True)
-        r.ui.tile(285, 114, 322, 376, PANEL, 11, outline=BORDER)
+            r.label(432 + 72 * j, 100, k, 11, p['dim'], 'center', True)
+        r.ui.tile(285, 114, 322, 376, p['panel'], 16)
         for i, counts in enumerate(rows):
             y = 116 + i * 31
             if i % 2 == 1:
-                r.rect(287, y, 318, 30, '#1a1b21')
-            r.label(298, y + 15, r.areas[i], 11, TEXT)
+                r.rect(287, y, 318, 30, p['row_alt'])
+            r.label(298, y + 15, r.areas[i], 11, p['text'])
             self.buttons.append((286, y, 110, 29, partial(self.region, i)))
             for j, count in enumerate(counts):
-                r.label(432 + j * 72, y + 15, str(count), 12, GOLD if count else MUTED, 'center', bool(count))
+                r.label(432 + j * 72, y + 15, str(count), 12, p['text'] if count else p['muted'], 'center', bool(count))
                 self.buttons.append((396 + j * 72, y, 70, 29, partial(self.region_kind, i, j)))
-        r.ui.tile(285, 496, 322, 32, ACTIVE, 9, outline=ACTIVE_EDGE)
-        r.label(298, 512, '全城剩余', 12, GOLD_HI, bold=True)
+        r.ui.tile(285, 496, 322, 32, p['tile'], 12)
+        r.label(298, 512, '全城剩余', 12, p['text'], bold=True)
         for j, col in enumerate(zip(*rows)):
-            r.label(432 + 72 * j, 512, str(sum(col)), 12.5, GOLD_HI, 'center', True)
-        r.label(446, 548, '点数字查看该区该类  ·  每条流言单独计数', 10.5, MUTED, 'center')
+            r.label(432 + 72 * j, 512, str(sum(col)), 12.5, p['text'], 'center', True)
+        r.label(446, 548, '点数字查看该区该类  ·  每条流言单独计数', 10.5, p['muted'], 'center')
 
     def region_kind(self, area: int, kind: int):
         self.region(area)
@@ -293,19 +316,20 @@ class QuestPanel:
 
     def settings(self):
         r = self.r
-        r.label(290, 103, '主线进度', 13, TEXT, bold=True)
-        r.label(290, 126, '选已达到的最近一个节点，不确定可留空。', 10.5, DIM)
+        p = r.pal
+        r.label(290, 103, '主线进度', 13, p['text'], bold=True)
+        r.label(290, 126, '选已达到的最近一个节点，不确定可留空。', 10.5, p['dim'])
         for i, label in enumerate(('未填写', *PHASES)):
             self.button(286 + i % 2 * 162, 147 + i // 2 * 35, 157, 30, label,
-                        partial(self.update, 'phase', i - 1), self.log.phase == i - 1, radius=8)
-        r.label(290, 311, '声望等级', 12.5, TEXT, bold=True)
-        r.ui.tile(283, 327, 326, 36, SLOT, 10, outline=EDGE)
+                        partial(self.update, 'phase', i - 1), self.log.phase == i - 1, radius=11)
+        r.label(290, 311, '声望等级', 12.5, p['text'], bold=True)
+        r.ui.tile(283, 327, 326, 36, p['slot'], 18)
         for i, (value, label) in enumerate([(-1, '未填写'), (0, '低于16'), (16, '16 至 29'), (30, '30 及以上')]):
             r.ui.button(286 + i * 81, 330, 77, 30, label, partial(self.update, 'rep', value),
-                        'on' if self.log.rep == value else 'quiet', 11, radius=7)
+                        'on' if self.log.rep == value else 'quiet', 11, radius=15)
         self.button(286, 382, 320, 34, ('已到' if self.log.revival else '未确认') + ' · 死体苏生之谜已到揭露真相阶段',
-                    partial(self.update, 'revival', not self.log.revival), self.log.revival, radius=9)
-        r.ui.tile(286, 434, 320, 114, PANEL, 10, outline=EDGE)
+                    partial(self.update, 'revival', not self.log.revival), self.log.revival, radius=12)
+        r.ui.tile(286, 434, 320, 114, p['panel'], 14)
         self.line(298, 452, '已填写的条件和任务完成标记用于推荐路线。前置未满足的任务留在清单，方便查看缺什么。', 26)
         self.line(298, 504, '“可尝试”只表示已记录的条件符合。位置、楼层和剧情触发请以游戏内提示为准。', 26)
 
@@ -318,16 +342,17 @@ class QuestPanel:
 
     def card(self):
         r = self.r
+        p = r.pal
         n = self.current
         q = QUESTS[n]
         title = q['title']
-        status = self.log.status(n, self.done)
-        r.label(289, 73, title[:15], 16, TEXT, bold=True)
-        st_col = GOLD if status in ('缺前置', '待核对') else MINT
-        r.ui.tile(548, 62, 58, 22, SLOT, 6, outline=GOLD_EDGE if status == '缺前置' else ACTIVE_EDGE if status != '待核对' else EDGE)
+        status = '追踪中' if n == self.tracked() else self.log.status(n, self.done)
+        r.label(289, 73, title[:15], 16, p['text'], bold=True)
+        st_col = p['gold'] if status in ('缺前置', '待核对') else p['mint']
+        r.ui.tile(548, 62, 58, 22, p['tile'], 11)
         r.label(577, 73, status, 10.5, st_col, 'center', True)
-        r.label(290, 103, f"{r.areas[q['area']]}  ·  {q['kind']}  ·  {q['id']}", 11.5, DIM)
-        r.ui.divider(289, 124, 315, diamond=True)
+        r.label(290, 103, f"{r.areas[q['area']]}  ·  {q['kind']}  ·  {q['id']}", 11.5, p['dim'])
+        r.ui.divider(289, 124, 315)
         if 'bounds' in q:
             self.rumor(n, q)
         else:
@@ -335,17 +360,18 @@ class QuestPanel:
         self.recommend(n, q)
         if n not in self.done:
             label = '跟踪中' if r.plan.pinned == n and r.fix else '地图指引'
-            self.button(286, 489, 154, 38, label, partial(self.navigate, n), True, size=13, radius=9)
+            self.button(286, 489, 154, 38, label, partial(self.navigate, n), True, size=13, radius=19)
         else:
-            self.button(286, 490, 154, 36, '回任务清单', partial(self.switch, '附近'), radius=9)
+            self.button(286, 490, 154, 36, '回任务清单', partial(self.switch, '附近'), radius=18)
         self.button(447, 489, 159, 38, '撤销完成' if n in self.done else '标记完成',
-                    partial(self.mark, n), size=13, radius=9)
+                    partial(self.mark, n), size=13, radius=19)
         self.sources(q)
 
     def mission(self, n, q):
         r = self.r
-        r.label(289, 148, '接取  ' + q['role'], 12, GOLD, bold=True)
-        r.label(289, 172, q['gate'] + (f"  ·  声望 {q['rep']}+" if q['rep'] else ''), 11, TEXT)
+        p = r.pal
+        r.label(289, 148, '接取  ' + q['role'], 12, p['text'], bold=True)
+        r.label(289, 172, q['gate'] + (f"  ·  声望 {q['rep']}+" if q['rep'] else ''), 11, p['dim'])
         self.line(289, 194, q['story'], 28)
         missing = self.log.missing(n, self.done)
         if n in self.done:
@@ -355,70 +381,76 @@ class QuestPanel:
         elif q['needs']:
             info = '已记前置  ' + '、'.join(QUESTS[QIDS[k]]['title'] for k in q['needs'])
         else:
-            info = '点进度填写主线，接取地点仅供参考。'
-        self.line(289, 230, info, 28, GOLD)
+            info = '点「主线与声望」填写进度，地点仅供参考。'
+        self.line(289, 230, info, 28, p['gold'])
         steps = q['steps']
+        tracked = self.tracked() == n
         live_step = r.tracker.step if r.live and r.tracker.current == n else None
         heading = '任务步骤' if live_step is None else f'画面识别 · 第 {live_step + 1} 步'
-        r.label(289, 267, heading if not self.reveal else '解题提示', 13, TEXT, bold=True)
+        r.label(289, 267, heading if not self.reveal else '解题提示', 13, p['text'], bold=True)
         if 'answer' in q:
             self.button(508, 254, 98, 25, '收起答案' if self.reveal else '查看答案',
-                        partial(setattr, self, 'reveal', not self.reveal), self.reveal, radius=7)
-        r.ui.tile(286, 284, 320, 121, PANEL, 10, outline=BORDER)
+                        partial(setattr, self, 'reveal', not self.reveal), self.reveal, radius=12)
+        r.ui.tile(286, 284, 320, 121, p['panel'], 14)
         if self.reveal:
-            self.line(298, 304, q['answer'], 24, GOLD, 12)
+            self.line(298, 304, q['answer'], 24, p['text'], 12)
         else:
-            step = self.log.step(n) if live_step is None else live_step
+            step = live_step if tracked or live_step is not None else self.log.step(n)
             for i, item in enumerate(steps):
                 y = 287 + i * 23
                 if step == i:
-                    r.ui.tile(290, y, 312, 22, ACTIVE, 6, outline=ACTIVE_EDGE)
-                r.label(299, y + 11, f'{i + 1}', 11, GOLD_HI if step == i else MUTED, bold=True)
-                r.label(315, y + 11, item, 11.5, GOLD_HI if step == i else TEXT, bold=step == i)
+                    r.ui.tile(290, y, 312, 22, p['tile'], 7)
+                r.label(299, y + 11, f'{i + 1}', 11, p['text'] if step == i else p['muted'], bold=True)
+                r.label(315, y + 11, item if len(item) <= 23 else item[:22] + '…', 11.5,
+                        p['text'] if step == i else p['dim'], bold=step == i)
                 self.buttons.append((287, y, 318, 22, partial(self.goto_step, n, i)))
         hint = q.get('caution', '点步骤记录进度。地图只指接取参考点。')
         if q['id'] == 'EA0502':
             hint = '点步骤可按顺序切换四个呼救范围。'
+        if tracked and live_step is None:
+            hint = '已识别任务名，尚未识别具体步骤。'
         if live_step is not None:
             hint = ('下一步  ' + steps[live_step + 1] if live_step + 1 < len(steps)
                     else '最后一步。等游戏提示完成，也可手动确认。')
-        self.line(289, 415, hint, 30, DIM, 10)
+        self.line(289, 415, hint, 30, p['dim'], 10)
 
     def rumor(self, n, q):
         r = self.r
+        p = r.pal
         (a, b), (c, d) = q['bounds']
-        r.label(290, 158, '查找范围  ·  虚线框', 13, MINT, bold=True)
-        r.label(290, 186, f'约 {round(abs(a - c) * .75)} × {round(abs(b - d) * .75)} 米', 12, TEXT)
-        self.line(290, 217, q['clue'], 24, MINT_HI, 12)
+        r.label(290, 158, '查找范围  ·  虚线框', 13, p['text'], bold=True)
+        r.label(290, 186, f'约 {round(abs(a - c) * .75)} × {round(abs(b - d) * .75)} 米', 12, p['dim'])
+        self.line(290, 217, q['clue'], 24, p['text'], 12)
         self.line(290, 253, '虚线框只表示平面范围，楼层以现场为准。')
         nearby = [v for k, v in QUESTS.items() if k != n and v.get('bounds') == q['bounds']]
-        r.label(290, 294, f'同一范围还有 {len(nearby)} 条', 12, TEXT, bold=True)
+        r.label(290, 294, f'同一范围还有 {len(nearby)} 条', 12, p['text'], bold=True)
         for i, v in enumerate(nearby[:4]):
             k = QIDS[v['id']]
             self.button(287, 314 + i * 29, 318, 26, ('已记  ' if k in self.done else '') + v['title'][:22],
-                        partial(self.show, k), k in self.done, radius=7)
+                        partial(self.show, k), k in self.done, radius=10)
         if len(nearby) > 4:
-            r.label(290, 441, '其余条目可在分区中查看', 10, MUTED)
+            r.label(290, 441, '其余条目可在分区中查看', 10, p['muted'])
 
     def recommend(self, n, q):
         r = self.r
+        p = r.pal
         needs = [QIDS[k] for k in q.get('needs', []) if QIDS[k] not in self.done]
         if needs and n not in self.done:
-            self.button(286, 451, 320, 29, '先查  ›  ' + QUESTS[needs[0]]['title'], partial(self.prerequisite, needs[0]), True, radius=8)
+            self.button(286, 451, 320, 29, '先查  ›  ' + QUESTS[needs[0]]['title'], partial(self.prerequisite, needs[0]), True, radius=14)
             return
         if self.goal and self.goal != n and QUESTS[n]['id'] in QUESTS[self.goal].get('needs', []):
-            r.label(446, 465, '完成后继续  ·  ' + QUESTS[self.goal]['title'], 11, MINT, 'center')
+            r.label(446, 465, '完成后继续  ·  ' + QUESTS[self.goal]['title'], 11, p['mint'], 'center')
             return
         follow = self.log.following(n, self.done, r.fix)
         if not follow:
             msg = '暂无未完成的关联项' if r.fix else '选地图指引后，在左侧地图点选起点'
-            r.label(446, 465, msg, 11, DIM, 'center')
+            r.label(446, 465, msg, 11, p['dim'], 'center')
             return
         idx = self.branch % len(follow)
         key = follow[idx]
         title = ('同区' if 'bounds' in q else '后续') + '  ›  ' + QUESTS[key]['title'][:14]
-        self.button(286, 451, 240, 29, title, partial(self.navigate, key), True, radius=8)
-        self.button(530, 451, 76, 29, f'{idx + 1}/{len(follow)}  ›', partial(setattr, self, 'branch', idx + 1), radius=8)
+        self.button(286, 451, 240, 29, title, partial(self.navigate, key), True, radius=14)
+        self.button(530, 451, 76, 29, f'{idx + 1}/{len(follow)}  ›', partial(setattr, self, 'branch', idx + 1), radius=14)
 
     def sources(self, q):
         urls = [('Gucia 地图', 'https://gucia-library.pages.dev/?open=' + q['id'])]
@@ -428,7 +460,7 @@ class QuestPanel:
             urls.append(('推理原页', q['case']) if 'case' in q else
                         ('任务 Wiki', 'https://sp.csxylic.com/commissions/' + number + '/'))
         for i, (name, url) in enumerate(urls):
-            self.button(286 + i * 108, 533, 104, 26, name + ' ↗', partial(webbrowser.open, url), size=10, radius=7)
+            self.button(286 + i * 108, 533, 104, 26, name + ' ↗', partial(webbrowser.open, url), size=10, radius=10)
 
     def outline(self, view):
         r = self.r
@@ -447,4 +479,4 @@ class QuestPanel:
             if pos is None:
                 return
             coords.extend(map(r.p, pos))
-        r.cv.create_polygon(*coords, fill='', outline=MINT, dash=(5, 3), width=max(1, r.p(1.6)))
+        r.cv.create_polygon(*coords, fill='', outline='#f4f4f5', dash=(5, 3), width=max(1, r.p(1.6)))

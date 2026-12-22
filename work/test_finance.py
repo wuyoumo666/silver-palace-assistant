@@ -29,8 +29,10 @@ try:
     assert r.plan.grid_near[box]==grid
     assert len(set(r.plan.grid_near.values()))==len(r.plan.grid_near)
     click(310,30)
-    assert r.ui.expanded and '离线地图' in labels()
-    click(93,210)
+    assert r.ui.expanded and '更多设置' in labels()
+    click(275,255)
+    assert '离线地图' in labels()
+    click(490,320)
     assert not r.ui.page and not r.live
     r.manual(poses[0])
     r.render()

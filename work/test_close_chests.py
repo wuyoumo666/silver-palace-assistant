@@ -60,7 +60,9 @@ def integration():
             click(495,520)
         g['capture'].assert_not_called()
         click(55,29)
-        click(82,210)
+        click(272,255)
+        assert '离线地图' in labels()
+        click(490,320)
         assert not r.ui.page and not r.live
         r.live=True
         r.hud=False

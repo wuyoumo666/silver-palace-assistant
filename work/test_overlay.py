@@ -18,11 +18,22 @@ def options(r,g):
     assert r.pad.region and r.pad.chests and r.pad.position is None
     r.ui.expanded = True
     r.render()
-    click(r,88,341)
-    click(r,265,341)
+    click(r,88,201)
+    assert r.ui.page=='显示'
+    click(r,548,268)
+    click(r,90,339)
+    click(r,548,410)
+    assert not r.hud
+    click(r,503,508)
     saved = Controls(r.pad.path)
-    assert not saved.region and not saved.chests
-    click(r,265,341)
+    assert not saved.region and not saved.chests and saved.theme=='light'
+    click(r,403,508)
+    click(r,548,410)
+    click(r,548,339)
+    saved = Controls(r.pad.path)
+    assert saved.region and not saved.chests and saved.theme=='dark' and r.hud
+    click(r,45,28)
+    assert r.ui.expanded and r.ui.page=='首页'
     r.live = True
     r.ui.return_bar()
     r.status = '已定位'
@@ -34,10 +45,11 @@ def options(r,g):
     with patch.object(r,'observe') as obs,patch.object(r,'read_tasks') as tasks, \
             patch.object(r.locator,'track',return_value=r.fix):
         frame = Image.open('work/currentmini.png')
-        r.process_frame(frame,42)
-        r.process_frame(frame,42)
-        obs.assert_not_called()
-        tasks.assert_called_once()
+        for _ in range(2):
+            tasks.reset_mock()
+            r.process_frame(frame,42)
+            obs.assert_not_called()
+            tasks.assert_called_once_with(42)
     r.plan.selected=set(r.plan.categories)
     r.render()
     assert r.boxes and all(n not in r.plan.chests for _,n,*_ in r.boxes)

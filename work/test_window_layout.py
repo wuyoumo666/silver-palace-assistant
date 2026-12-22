@@ -50,6 +50,49 @@ def replay():
     print('PASS 8 sizes x 2 layouts, map, prompt, reward, four OCR crops, hidden map')
 
 
+def scaled_regions():
+    # 用各区中心和两角作为标记，检查实际裁切内容，不能只比较输出尺寸。
+    def read(hwnd,pos,size,out,covers):
+        x,y = pos
+        assert left<=x and top<=y and x+size[0]<=left+width and y+size[1]<=top+height
+        assert covers==[(1,2,3,4)]
+        return screen.crop((x,y,x+size[0],y+size[1])).resize(out)
+
+    cases = 0
+    for w,h in [(1280,800),(2560,1080),(3440,1440)]:
+        scale = min(w/1920,h/1080)
+        for centered in (False,True):
+            left,top,width,height = capture.bounds(w,h,centered)
+            key = (25,w,h)
+            for pct in range(80,121):
+                s = scale*pct/100
+                screen = Image.new('L',(w,h))
+                origins = [(10*s,240*s),(width/2-380*s,60*s),
+                           (width-404*s,height/2-255*s),(width/2+36*s,height/2-88*s)]
+                sizes = [(528,360),(760,380),(340,474),(325,218)]
+                for i,((x,y),(a,b)) in enumerate(zip(origins,sizes),1):
+                    for u,v in [(10,10),(a//2,b//2),(a-10,b-10)]:
+                        cx,cy = left+round(x+u*s),top+round(y+v*s)
+                        screen.paste(i*50,(cx-3,cy-3,cx+4,cy+4))
+                with patch.multiple(capture,game=lambda:(25,w,h,scale),read_region=read,
+                                    _centered=key if centered else None,_scale_key=key,_ratio=pct/100):
+                    parts = capture.task_regions([(1,2,3,4)],True)
+                assert [p.size for p in parts]==sizes
+                for i,part in enumerate(parts,1):
+                    a,b = part.size
+                    for pos in [(10,10),(a//2,b//2),(a-10,b-10)]:
+                        assert abs(part.getpixel(pos)-i*50)<10,(w,pct,i,pos)
+                cases += 1
+    for title,valid in [('silver PALACE',True),('白 银 之 城',True),('白银之城（国服）',True),
+                        ('白银之城启动器',False),('SilverPalace Assistant',False)]:
+        with patch.object(capture.gui,'GetWindowText',return_value=title), \
+                patch.object(capture.gui,'GetClassName',return_value='UnrealWindow') as cls:
+            assert capture.game_window(42)==valid
+            cls.return_value = 'Notepad'
+            assert not capture.game_window(42)
+    print('PASS',cases,'scaled four-region crops and game window guard')
+
+
 def offline():
     r,g,tmp = create()
     try:
@@ -74,4 +117,5 @@ def offline():
 
 if __name__=='__main__':
     replay()
+    scaled_regions()
     offline()

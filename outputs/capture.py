@@ -1,14 +1,19 @@
 import ctypes
+import time
+import numpy as np
 from collections.abc import Iterator
 import win32gui as gui
 import win32ui
 from PIL import Image
-from locator import compass
+from locator import compass, X, Y
 
 ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 Rect = tuple[int,int,int,int]
 _centered: tuple[int,int,int] | None = None
+_scale_key: tuple[int,int,int] | None = None
+_ratio = 1.
+_next_fit = 0.
 
 
 def bounds(w: int,h: int,centered: bool) -> Rect:
@@ -22,48 +27,103 @@ def hud_bounds(hwnd: int,w: int,h: int) -> Rect:
     return bounds(w,h,_centered==(hwnd,w,h))
 
 
-def map_box(rect: Rect) -> Rect:
+def map_box(rect: Rect, ratio: float | None = None) -> Rect:
     x,y,w,h = rect
-    s = min(w/1920,h/1080)
+    s = min(w/1920,h/1080) * (_ratio if ratio is None else ratio)
     side = round(192*s)
     return x+round(95*s),y+round(47*s),side,side
+
+
+def rim_score(frame: Image.Image) -> float:
+    # 只比较半径 81 的金边与内沿。外侧是变化的街景，遇到天空时比金边还亮。
+    ring = np.asarray(frame.convert('L'),np.float32)[Y[:,[11,12,14]],X[:,[11,12,14]]]
+    # 低分辨率时边缘会落在两个采样点之间。
+    inner = .75*ring[:,1] + .25*ring[:,0]
+    return float(np.median(ring[:,2]-inner) - .4*ring[:,2].std())
+
+
+def fit_map(image: Image.Image, rect: Rect, origin=(0,0)) -> tuple[float,Image.Image] | None:
+    gray = image.convert('L')
+    best = 9.
+    result = None
+    for percent in range(80,121):
+        ratio = percent/100
+        x,y,side,_ = map_box(rect,ratio)
+        x,y = x-origin[0],y-origin[1]
+        box = (x,y,x+side,y+side)
+        frame = gray.resize((192,192),box=box)
+        score = rim_score(frame)
+        if score > best and compass(frame) is not None:
+            best = score
+            result = ratio,box
+    if result:
+        return result[0],image.resize((192,192),box=result[1])
 
 
 def screenshot_maps(image: Image.Image) -> Iterator[Image.Image]:
     if image.width==image.height:
         yield image.resize((192,192)).convert('RGB')
         return
-    for rect in dict.fromkeys(bounds(*image.size,b) for b in (False,True)):
-        x,y,w,h = map_box(rect)
-        yield image.crop((x,y,x+w,y+h)).resize((192,192)).convert('RGB')
+    rects = dict.fromkeys(bounds(*image.size,b) for b in (False,True))
+    for rect in rects:
+        x,y,w,h = map_box(rect,1.)
+        default = image.crop((x,y,x+w,y+h)).resize((192,192)).convert('RGB')
+        if rim_score(default) < 10:
+            hit = fit_map(image,rect)
+            if hit and hit[0]!=1:
+                yield hit[1].convert('RGB')
+        yield default
 
 
 def read_map(hwnd: int,w: int,h: int) -> Image.Image | None:
-    global _centered
-    # 只试两处小地图，不读整屏。用罗盘判断贴边或居中，菜单遮挡时保留上次布局。
+    global _centered, _scale_key, _ratio, _next_fit
     key = hwnd,w,h
+    if key != _scale_key:
+        _scale_key, _ratio, _next_fit = key, 1., 0.
     current = _centered==key
-    rect = bounds(w,h,current)
-    x,y,width,height = map_box(rect)
-    image = read_region(hwnd,(x,y),(width,height),(192,192))
-    other = bounds(w,h,not current)
-    if image is None or other==rect or compass(image.convert('L')) is not None:
-        return image
-    x,y,width,height = map_box(other)
-    alternate = read_region(hwnd,(x,y),(width,height),(192,192))
-    if alternate is None:
-        return None
-    if compass(alternate.convert('L')) is not None:
-        _centered = None if current else key
-        return alternate
-    return image
+    rects = dict.fromkeys(bounds(w,h,b) for b in (current,not current))
+    fallback = None
+    for rect in rects:
+        x,y,width,height = map_box(rect,_ratio)
+        image = read_region(hwnd,(x,y),(width,height),(192,192))
+        if image is None:
+            return None
+        if compass(image.convert('L')) is not None:
+            if rim_score(image) >= 10:
+                _centered = key if rect[:2]!=(0,0) else None
+                return image
+            fallback = image
+        if fallback is None:
+            fallback = image
+    # 仅读取覆盖 80% 至 120% 候选位置的小地图区域。菜单或遮挡时限制重试频率。
+    now = time.monotonic()
+    if now >= _next_fit:
+        _next_fit = now + .8
+        for rect in rects:
+            x,y,_,_ = map_box(rect,.8)
+            right,bottom,side,_ = map_box(rect,1.2)
+            size = right+side-x,bottom+side-y
+            area = read_region(hwnd,(x,y),size,size)
+            if area is None:
+                return None
+            hit = fit_map(area,rect,(x,y))
+            if hit:
+                _ratio, image = hit
+                _centered = key if rect[:2]!=(0,0) else None
+                return image
+    return fallback
+
+
+def game_window(hwnd: int, windows=gui) -> bool:
+    if not hwnd or windows.GetClassName(hwnd) != 'UnrealWindow':
+        return False
+    title = ''.join(windows.GetWindowText(hwnd).casefold().split())
+    return title in ('silverpalace','白银之城','白银之城（国服）','白银之城(国服)','白银之城国服')
 
 
 def game():
     hwnd = gui.GetForegroundWindow()
-    if not hwnd or gui.GetClassName(hwnd) != 'UnrealWindow':
-        return None
-    if gui.GetWindowText(hwnd).strip().lower() != 'silverpalace' or gui.IsIconic(hwnd):
+    if not game_window(hwnd,gui) or gui.IsIconic(hwnd):
         return None
     _, _, width, height = gui.GetClientRect(hwnd)
     scale = min(width / 1920, height / 1080)
@@ -72,7 +132,7 @@ def game():
     return hwnd,width,height,scale
 
 
-def capture(prompt: bool = False, *, reward: bool = False) -> Image.Image | None:
+def capture(prompt: bool = False, wide: bool = False, *, reward: bool = False) -> Image.Image | None:
     window = game()
     if not window:
         return None
@@ -81,7 +141,12 @@ def capture(prompt: bool = False, *, reward: bool = False) -> Image.Image | None
         return read_map(hwnd,width,height)
     left,top,width,height = hud_bounds(hwnd,width,height)
     unit = scale * 1.2
-    if reward:
+    if wide:
+        # 截取一次即涵盖所有候选尺度，避免把先后两帧拼成一次开箱。
+        ox,oy,ow,oh = (-150,-252,86,475) if reward else (57,-64,144,176)
+        pos = (width if reward else width//2)+round(ox*unit), height//2+round(oy*unit)
+        size, out = (round(ow*unit), round(oh*unit)), (ow,oh)
+    elif reward:
         pos = width - round(124*unit), height//2 - round(210*unit)
         size, out = (round(42*unit), round(395*unit)), (42, 395)
     else:
@@ -120,6 +185,8 @@ def task_regions(covers,include_safe=False) -> list[Image.Image]|None:
     if not window:
         return None
     hwnd,w,h,s = window
+    if _scale_key == (hwnd,w,h):
+        s *= _ratio
     left,top,w,h = hud_bounds(hwnd,w,h)
     boxes = ((10*s,240*s,528,360),(w/2-380*s,60*s,760,380),
              (w-404*s,h/2-255*s,340,474))
@@ -127,8 +194,9 @@ def task_regions(covers,include_safe=False) -> list[Image.Image]|None:
         boxes += ((w/2+36*s,h/2-88*s,325,218),)
     parts = []
     for x,y,width,height in boxes:
-        size = round(width*s),round(height*s)
-        im = read_region(hwnd,(left+round(x),top+round(y)),size,(width,height),covers)
+        x,y = max(0,min(w-1,round(x))),max(0,min(h-1,round(y)))
+        size = min(w-x,max(1,round(width*s))),min(h-y,max(1,round(height*s)))
+        im = read_region(hwnd,(left+x,top+y),size,(width,height),covers)
         if im is None:
             return None
         parts.append(im.convert('L'))

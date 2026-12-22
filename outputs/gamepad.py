@@ -80,6 +80,7 @@ class Controls:
         self.bindings = {kind:dict.fromkeys(ACTIONS,0) for kind in ('键盘','鼠标')}
         self.desktop = True
         self.chests = self.region = True
+        self.theme = 'dark'
         self.position: tuple[float,float] | str | None = None
         self.listening = None
         self.edit = self.mask = None
@@ -99,6 +100,8 @@ class Controls:
             self.desktop = data.get('desktop') is not False
             self.chests = data.get('chests') is not False
             self.region = data.get('region') is not False
+            if data.get('theme') in ('light','dark'):
+                self.theme = data['theme']
             pos = data.get('position')
             if pos=='left':
                 self.position = pos
@@ -120,7 +123,7 @@ class Controls:
         tmp = self.path.with_suffix('.tmp')
         data = dict(keys=self.keys,mode=self.mode,enabled=self.enabled,
                     desktop=self.desktop,bindings=self.bindings,chests=self.chests,
-                    region=self.region,position=self.position)
+                    region=self.region,position=self.position,theme=self.theme)
         try:
             tmp.write_text(json.dumps(data,ensure_ascii=False),'utf8')
             tmp.replace(self.path)

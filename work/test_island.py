@@ -5,6 +5,7 @@ import time
 from statistics import median
 from unittest.mock import patch
 import win32api
+import win32con as wc
 import win32gui as gui
 import win32process
 from preview_ui import create
@@ -25,6 +26,7 @@ def benchmark():
     assert before
     r,g,tmp = create()
     hud = r.guide
+    game = None
     frames,draws,durations = [],[],[]
     left = win32api.GetSystemMetrics(76)+win32api.GetSystemMetrics(78)+200
     def pump(limit=.7):
@@ -50,6 +52,14 @@ def benchmark():
         assert hud.surface is None and not r.live and gui.GetForegroundWindow()==before
         r.root.update_idletasks()
         assert r.play.panel()
+        # Tk 第一次创建隐藏主窗时可能激活它。实际使用中，启动完成后才切回游戏。
+        if gui.GetForegroundWindow()==r.play.panel():
+            game = gui.CreateWindowEx(wc.WS_EX_TOOLWINDOW,'Static','Radar HUD test',
+                                      wc.WS_POPUP,left,20,120,80,0,0,0,None)
+            gui.ShowWindow(game,wc.SW_SHOW)
+            r.play.activate(game)
+            before = game
+        assert before!=r.play.panel() and gui.GetForegroundWindow()==before
         r.ui.chests()
         r.manual(Fix(1270,1711,288,.66))
         r.frame_rect=(left,0,3200,2000)
@@ -58,6 +68,7 @@ def benchmark():
         r.render()
         r.play.focus(before)
         r.render()
+        assert gui.GetForegroundWindow()==before and hud.surface is not None
         hwnd = hud.surface.hwnd
         assert gui.GetWindowLong(r.play.panel(),-20)&PASS_THROUGH==PASS_THROUGH
         assert gui.GetWindowLong(hwnd,-20)&PASS_THROUGH==NO_ACTIVATE
@@ -110,6 +121,8 @@ def benchmark():
         print('PASS repeated animation, stable GDI objects, native window released')
         g['capture'].assert_not_called()
     finally:
+        if game:
+            gui.DestroyWindow(game)
         r.root.destroy()
         tmp.cleanup()
 

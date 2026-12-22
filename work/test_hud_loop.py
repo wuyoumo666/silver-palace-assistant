@@ -14,8 +14,9 @@ n=QIDS['ER0801']
 focus=42
 pose=Fix(1248,1691,288,.66)
 frames=[['市民差事  开箱快乐','观察四份快递包裹'],[],['声望 ×200']]
-def parts(cover):
-    return [sample(size,lines) for size,lines in zip([(528,360),(760,380),(340,474)],frames)]
+def parts(cover,include_safe=False):
+    sizes=[(528,360),(760,380),(340,474),(325,218)]
+    return [sample(size,lines) for size,lines in zip(sizes,frames+([[]] if include_safe else []))]
 
 def wait_for(fn):
     deadline=time.monotonic()+8

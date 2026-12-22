@@ -4,31 +4,80 @@ import time
 from dataclasses import dataclass
 import numpy as np
 from PIL import Image
-from locator import BASE, Fix, RADIUS, nearby
+from locator import ROOT, Fix, RADIUS, nearby
 
-ICON = Image.open(BASE / 'chest.png')
-WEIGHT = np.asarray(ICON.getchannel('A'), np.float32) / 255
-WEIGHT /= WEIGHT.sum()
-TEMPLATE = np.asarray(ICON.convert('L'), np.float32)
-TEMPLATE = TEMPLATE - (WEIGHT * TEMPLATE).sum()
-TEMPLATE /= np.sqrt((WEIGHT * TEMPLATE**2).sum())
-PROMPT = np.asarray(Image.open(BASE / 'prompt.png'), np.float32)
-PROMPT = PROMPT - PROMPT.mean()
-PROMPT /= np.linalg.norm(PROMPT)
-REWARD = np.asarray(Image.open(BASE / 'reward.png'), np.float32)
-DIGITS = np.array(json.loads((BASE/'reward_digits.json').read_text('utf8')),np.float32)
-DIGITS = np.maximum(DIGITS-145,0)
-DIGITS /= np.linalg.norm(DIGITS,axis=(1,2))[:,None,None]
+HAS_TEMPLATES = all((ROOT/file).is_file() for file in ('chest.png','prompt.png','reward.png','reward_digits.json'))
+if HAS_TEMPLATES:
+    ICON = Image.open(ROOT / 'chest.png')
+    WEIGHT = np.asarray(ICON.getchannel('A'), np.float32) / 255
+    WEIGHT /= WEIGHT.sum()
+    TEMPLATE = np.asarray(ICON.convert('L'), np.float32)
+    TEMPLATE = TEMPLATE - (WEIGHT * TEMPLATE).sum()
+    TEMPLATE /= np.sqrt((WEIGHT * TEMPLATE**2).sum())
+    PROMPT = np.asarray(Image.open(ROOT / 'prompt.png'), np.float32)
+    PROMPT = PROMPT - PROMPT.mean()
+    PROMPT /= np.linalg.norm(PROMPT)
+    REWARD = np.asarray(Image.open(ROOT / 'reward.png'), np.float32)
+    DIGITS = np.array(json.loads((ROOT/'reward_digits.json').read_text('utf8')),np.float32)
+    DIGITS = np.maximum(DIGITS-145,0)
+    DIGITS /= np.linalg.norm(DIGITS,axis=(1,2))[:,None,None]
+    # 模拟低分辨率放大后的笔画，沿用原来的置信度门槛。
+    soft = DIGITS
+    for axis in (1,2):
+        pads = [(0,0)]*3
+        pads[axis] = (1,1)
+        views = np.lib.stride_tricks.sliding_window_view(np.pad(soft,pads),3,axis=axis)
+        soft = views @ np.array([.2,.6,.2],np.float32)
+    SOFT_DIGITS = soft / np.linalg.norm(soft,axis=(1,2))[:,None,None]
 
 
-def opening_prompt(image: Image.Image) -> bool:
-    # 匹配“开启宝箱”四个字，允许交互列表上下移动。
-    gray = np.asarray(image.convert('L'), np.float32)[:, 4:84]
+def calibrated_patch(image: Image.Image, ratio: float, reward: bool) -> Image.Image:
+    # 实时画面从界面锚点反算裁切框。旧版回放只有标准小图，保留其中心。
+    w,h = (42,395) if reward else (88,142)
+    if image.size == (w,h):
+        if ratio == 1:
+            return image
+        x,y = (1-ratio)*w/2,(1-ratio)*h/2
+    elif reward:
+        x,y = 150-124*ratio,252-210*ratio
+    else:
+        x,y = 75*ratio-57,64-51*ratio
+    if x>=0 and y>=0 and x+w*ratio<=image.width and y+h*ratio<=image.height:
+        return image.resize((w,h),box=(x,y,x+w*ratio,y+h*ratio))
+    return image.transform((w,h),Image.Transform.AFFINE,(ratio,0,x,0,ratio,y),Image.Resampling.BICUBIC)
+
+
+def prompt_score(image: Image.Image) -> float:
+    gray = np.asarray(image, np.float32)[:, 4:84]
     views = np.lib.stride_tricks.sliding_window_view(gray, PROMPT.shape)
     corr = np.einsum('ijkl,kl->ij', views, PROMPT)
     i, j = np.unravel_index(corr.argmax(), corr.shape)
     patch = views[i,j]
-    return bool(corr[i,j] > .77 * max(1050, np.linalg.norm(patch-patch.mean())))
+    return float(corr[i,j] / max(1050, np.linalg.norm(patch-patch.mean())))
+
+
+def prompt_scale(image: Image.Image, preferred: float = 1.) -> float | None:
+    if not HAS_TEMPLATES or image.size not in ((88,142),(144,176)):
+        return None
+    gray = image.convert('L')
+    best, scale = 0., preferred
+    for ratio in dict.fromkeys([preferred, 1., *(i/40 for i in range(32,49))]):
+        score = prompt_score(calibrated_patch(gray,ratio,False))
+        if score > .92:
+            return ratio
+        if score > best:
+            best, scale = score, ratio
+    if best > .65:
+        for ratio in (scale-.0125,scale+.0125):
+            if .8 <= ratio <= 1.2:
+                score = prompt_score(calibrated_patch(gray,ratio,False))
+                if score > best:
+                    best, scale = score, ratio
+    return scale if best > .77 else None
+
+
+def opening_prompt(image: Image.Image) -> bool:
+    return prompt_scale(image) is not None
 
 
 def reward_rows(gray: np.ndarray, template: np.ndarray) -> np.ndarray:
@@ -41,11 +90,16 @@ def reward_rows(gray: np.ndarray, template: np.ndarray) -> np.ndarray:
     return corr / np.sqrt(np.maximum(power, target.size * 27**2))
 
 
-def reward_match(image: Image.Image) -> tuple[int,int,np.ndarray] | None:
-    gray = np.asarray(image.convert('L'), np.float32)
+def reward_match(image: Image.Image, ratio: float = 1.) -> tuple[int,int,np.ndarray] | None:
+    if not HAS_TEMPLATES or image.size not in ((42,395),(86,475)):
+        return None
+    gray = np.asarray(calibrated_patch(image.convert('L'),ratio,True),np.float32)
     pairs = reward_rows(gray, REWARD)
+    hits = np.argwhere(pairs > .70)
+    if not len(hits):
+        return None
     marks = reward_rows(gray, REWARD[:, :12])
-    for y,x in zip(*np.where(pairs > .70)):
+    for y,x in sorted(hits,key=lambda hit:-pairs[tuple(hit)]):
         if y < 70 or y+71 >= len(pairs):
             continue
         if pairs[y+34:y+37, x].max() < .68:
@@ -64,15 +118,19 @@ def chest_reward(image: Image.Image) -> bool:
 def reward_tier(match: tuple[int,int,np.ndarray]) -> int | None:
     # 实测排列为晶体、盎司、两行 ×2、声望。比对首位数字和紧跟的 0。
     y,x,gray = match
-    if y < 70 or x+30 > gray.shape[1]:
+    if y < 70 or x+30 > gray.shape[1] or y+85 > gray.shape[0]:
         return None
     def glyph(row: int, col: int) -> np.ndarray:
         a = np.maximum(gray[row+2:row+14,col:col+8]-145,0)
         return a / max(160,float(np.linalg.norm(a)))
     first,coins,rep = [y-70,y-35,y+70]
-    one,two,zero = DIGITS
-    def score(row: int, digit: np.ndarray, pos: int = 13) -> float:
-        return max(float((glyph(row,x+pos+i)*digit).sum()) for i in (-1,0,1))
+    one,two,zero = range(3)
+    def score(row: int, digit: int, pos: int = 13) -> float:
+        crop = np.maximum(gray[row+1:row+15,x+pos-1:x+pos+9]-125,0)
+        windows = np.lib.stride_tricks.sliding_window_view(crop,(12,8))
+        norm = np.maximum(160,np.linalg.norm(windows,axis=(-2,-1)))
+        return max(float((np.einsum('ijkl,kl->ij',windows,digit_map[digit])/norm).max())
+                   for digit_map in (DIGITS,SOFT_DIGITS))
     if min(score(coins,zero,21),score(rep,zero,21)) < .74:
         return None
     if min(score(coins,one),score(rep,one)) > .86 and score(first,zero,21)<.68:
@@ -88,6 +146,16 @@ def reward_tier(match: tuple[int,int,np.ndarray]) -> int | None:
 
 
 def icon_score(crop: np.ndarray) -> float:
+    score = icon_match(crop)
+    if .48 < score <= .73:
+        # 小地图本身已按亮边归一化，仅在图标大小仍有偏差时补查。
+        frame = Image.fromarray(crop)
+        for side in (42,30):
+            score = max(score,icon_match(np.asarray(frame.resize((side,side)))))
+    return score
+
+
+def icon_match(crop: np.ndarray) -> float:
     # 地图定位有一两像素误差，在预计位置周围搜索图标。
     samples = np.lib.stride_tricks.sliding_window_view(crop, (25, 25))
     samples = samples - (samples * WEIGHT).sum((-1, -2), keepdims=True)
@@ -137,8 +205,16 @@ class Observer:
         self.opened_at: dict[int, float] = {}
         self.pending: tuple[int, float] | None = None
         self.reward_visible = False
+        self.prompt_ratio = 1.
         self.tiers = {n:t for n,_,_,t,*_ in points}
         self.candidates: tuple[int,...] = ()
+
+    def sees_prompt(self, image: Image.Image) -> bool:
+        ratio = prompt_scale(image,self.prompt_ratio)
+        if ratio is None:
+            return False
+        self.prompt_ratio = ratio
+        return True
 
     def awaiting_reward(self) -> bool:
         return self.pending is not None and time.monotonic()-self.pending[1] <= 5
@@ -147,13 +223,22 @@ class Observer:
         if not self.awaiting_reward():
             return None
         num, _ = self.pending
-        match = reward_match(image)
+        match = reward_match(image,self.prompt_ratio)
         visible = match is not None
         appeared = visible and not self.reward_visible
         self.reward_visible = visible
         if not appeared or prompt_visible:
             return None
         tier = reward_tier(match)
+        if len(self.candidates)>1 and tier is None:
+            # 数字只有 8×12 像素，文字推算的比例偏一点就可能跨行。
+            tiers = set()
+            for delta in (-.0125,.0125,-.025,.025):
+                ratio = self.prompt_ratio+delta
+                if .8 <= ratio <= 1.2 and (trial:=reward_match(image,ratio)):
+                    tiers.add(reward_tier(trial))
+            tiers.discard(None)
+            tier = tiers.pop() if len(tiers)==1 else None
         if len(self.candidates)>1 or tier is not None:
             hits = [n for n in self.candidates if self.tiers[n]==tier]
             if len(hits)!=1:
@@ -221,7 +306,7 @@ class Observer:
         now = time.monotonic()
         result = hidden.copy()
         self.group_blocked = False
-        if fix.score < .50:
+        if not HAS_TEMPLATES or fix.score < .50:
             self.empty.clear()
             self.group_clear.clear()
             self.group_origin = None
@@ -233,7 +318,7 @@ class Observer:
         close = [row for row in boxes if row[0] <= 6]
         # 相邻宝箱共享交互范围。只有离第一只明显更近才归到它名下。
         unique = len(close) == 1 or (len(close) > 1 and close[1][0]-close[0][0] >= 2)
-        has_prompt = bool(close and prompt is not None and opening_prompt(prompt))
+        has_prompt = bool(close and prompt is not None and self.sees_prompt(prompt))
         if has_prompt and not unique:
             self.active = None
             self.arm(close[0][1],now)

@@ -8,6 +8,7 @@ from functools import lru_cache
 from locator import BASE, Fix
 from quests import QUESTS, QIDS, close_enough
 from atlas_data import BY_ID
+from explore import CHESTS
 
 LOCAL = ('解谜','密码箱','强敌','清剿','委托','危机','噩梦')
 ALIASES = {'靠不住的助手':'蹩脚的助手','政务办公室办事指南':'政务公所办事指南',
@@ -26,7 +27,30 @@ CODE_FAIL = re.compile(r'错误|不正确|不匹配|失败|取消|未成功|未�
 # Windows 中文识别在交互栏把“撬锁”读成过“橇锁”。
 LOCK_ACTION = re.compile('[撬橇]锁|开锁|[撬橇]开|保险箱')
 LOCK_RESULT = re.compile('[撬橇]锁成功|开锁成功|成功[撬橇]开')
-HIGH_SAFES = {BY_ID[k] for k in ('SF1001','SF0703','SF0503','SF0001')}
+HIGH_SAFES = {BY_ID[k] for k in ('SF1001','SF0703','SF0503','SF0001') if k in BY_ID}
+
+
+CHEST_ACTION = re.compile(r'(?:[开丌廾][启啓啟]|打开)[宝宔寶主][箱筘箝]')
+LOOT = re.compile(r'(反应[釜斧莹]?晶体|[盎盍]司|声望)[xX]?(\d*)')
+
+
+def chest_loot(lines: list[str]) -> dict[str,int | None]:
+    items = {}
+    for label,digits in LOOT.findall(clean(' '.join(lines))):
+        name = '晶体' if label.endswith('晶体') else '盎司' if label.endswith('司') else '声望'
+        amount = int(digits) if digits and digits.isdecimal() and len(digits)<=6 else None
+        if name in items and items[name]!=amount:
+            return {}
+        items[name] = amount
+    return items
+
+
+@lru_cache(maxsize=512)
+def fuzzy_name(name: str) -> re.Pattern:
+    # 每个位置只容许一次替换、漏字或多字。名称已由 clean 限定成字母和数字。
+    variants = [name[:i]+'.?'+name[i+1:] for i in range(len(name))]
+    variants += [name[:i]+'.'+name[i:] for i in range(1,len(name))]
+    return re.compile('|'.join(variants))
 
 
 def safe_reward(lines:list[str],num:int) -> bool:
@@ -53,7 +77,8 @@ def signature(s:str) -> str:
 
 @lru_cache(maxsize=1)
 def objectives():
-    return json.loads((BASE/'objectives.json').read_text('utf8'))
+    path = BASE/'objectives.json'
+    return json.loads(path.read_text('utf8')) if path.is_file() else {}
 
 
 def objective(text:str, title:int|None) -> tuple[int,int]|None:
@@ -86,8 +111,63 @@ class Tracker:
         self.suppressed = set()
         self.safes = {n:s for n,s in spots.items() if s.category=='保险箱'}
         self.codes = {n:s for n,s in spots.items() if s.category=='密码箱'}
+        self.chests = {n:s for n,s in spots.items() if s.category in CHESTS and not s.underground}
+        self.chest: tuple[tuple[int,...],float] | None = None
         self.lock = None
-        self.lock_reward = False
+        self.lock_reward = self.chest_reward = False
+
+    def near_chests(self,fix: Fix | None,under: bool) -> tuple[int,...]:
+        if under or not fix or fix.score<.60:
+            return ()
+        return tuple(n for n,s in self.chests.items() if math.hypot(s.x-fix.x,s.y-fix.y)<=6)
+
+    def chest_event(self,fix,under,now,buttons,banner,rewards,done) -> tuple[int,str] | None:
+        prompt = clean(''.join(buttons))
+        text = clean(''.join(banner))
+        loot = chest_loot(rewards)
+        fresh = len(loot)>=2 and not self.chest_reward
+        self.chest_reward = len(loot)>=2
+        # 低档保险箱与精工箱奖励相同。必须由普通箱交互开始，禁止串用开锁结果。
+        if (under or self.lock or CODE_FAIL.search(text+prompt) or LOCK_ACTION.search(prompt+text)
+                or CODE_ACTION.search(prompt+text) or CODE_RESULT.search(text)
+                or POSITIVE.search(text.replace('宝箱已开启','')) or NEGATIVE.search(text)):
+            self.chest = None
+            return None
+        if CHEST_ACTION.search(prompt):
+            if POSITIVE.search(prompt):
+                self.chest = None
+                return None
+            ids = self.near_chests(fix,under)
+            if ids and not loot and not NEGATIVE.search(prompt) and not all(n in done for n in ids):
+                self.chest = ids,now
+            elif loot or NEGATIVE.search(prompt):
+                self.chest = None
+            return None
+        if not self.chest:
+            return None
+        ids,start = self.chest
+        if now-start>6 or (fix and fix.score>=.60 and all(
+                math.hypot(self.chests[n].x-fix.x,self.chests[n].y-fix.y)>24 for n in ids)):
+            self.chest = None
+            return None
+        if (loot.get('盎司')==1500 or loot.get('声望')==30 or
+                any((loot.get(k) or 0)>limit for k,limit in [('晶体',20),('盎司',4000),('声望',40)])):
+            self.chest = None
+            return None
+        if len(ids)>1 and len(loot)<3:
+            self.chest_reward = False
+            return None
+        if not fresh:
+            return None
+        self.chest = None
+        if len(ids)>1:
+            # 仅精工有开箱实录。保留同范围内的已收点，避免旧奖励被分给邻箱。
+            if loot!={'晶体':10,'盎司':2000,'声望':20}:
+                return None
+            ids = tuple(n for n in ids if self.chests[n].category=='精工')
+        if len(ids)==1 and ids[0] not in done and ids[0] not in self.suppressed:
+            return ids[0],'开箱文字奖励'
+        return None
 
     def near_safe(self,fix:Fix|None,under:bool) -> int|None:
         n = self.near_lock(fix,under)
@@ -113,7 +193,7 @@ class Tracker:
         paid = key in self.safes and safe_reward(rewards,key)
         fresh = paid and not self.lock_reward
         self.lock_reward = paid
-        if under or CODE_FAIL.search(text+prompt):
+        if under or CODE_FAIL.search(text+prompt) or CHEST_ACTION.search(prompt):
             self.lock = None
             return None
         if n and n not in done and n not in self.suppressed:
@@ -152,7 +232,15 @@ class Tracker:
     def titles(self,text:str,names:dict) -> list[str]:
         hits = [name for name in names if name and name in text]
         hits += [name for alias,name in ALIASES.items() if alias in text and name in names and name not in hits]
-        return [name for name in hits if not any(name!=k and name in k for k in hits)]
+        if hits:
+            return [name for name in hits if not any(name!=k and name in k for k in hits)]
+        body = POSITIVE.sub(' ',text)
+        if len(body.strip())<3:
+            return []
+        candidates = {name for name in names if len(name)>=4 and fuzzy_name(name).search(body)}
+        candidates.update(name for alias,name in ALIASES.items() if name in names and len(alias)>=4
+                          and fuzzy_name(alias).search(body))
+        return list(candidates)
 
     def tracking(self,lines:list[str],now:float,done:set[int]):
         text = clean(''.join(lines))
@@ -161,6 +249,13 @@ class Tracker:
         goal = objective(text,title) if text and len(names)<=1 else None
         if not goal and title:
             goal = (title,None)
+        # 切换任务或同时读到两个标题时，旧攻略不能沿用遮挡宽限期。
+        kinds = [kind for kind in ('差事','轶闻') if kind in text]
+        if len(names)>1 or (goal and kinds and kinds!=[QUESTS[goal[0]]['kind']]):
+            self.current = self.step = self.last_goal = None
+            return
+        if goal and self.current!=goal[0]:
+            self.current = self.step = None
         if goal and goal==self.last_goal and goal[0] not in done:
             self.current,self.step = goal
             self.seen = now
@@ -218,8 +313,12 @@ class Tracker:
         self.tracking(tasks,now,done)
         opened = self.safe_event(fix,under,now,buttons,banner,reward,done)
         if opened:
-            self.last_event = None
+            self.chest = self.last_event = None
             return opened
+        chest = self.chest_event(fix,under,now,buttons,banner,reward,done)
+        if chest:
+            self.last_event = None
+            return chest
         n = self.identify(banner,fix,under)
         repeat = n is not None and self.last_event==n
         self.last_event = n

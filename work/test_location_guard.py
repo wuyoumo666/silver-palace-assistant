@@ -75,6 +75,22 @@ def replay():
                 r.process_frame(frozen,42)
                 assert r.done==([] if i<10 else [110107])
         print('PASS no confirmation from frozen prompt, fresh reward on static minimap')
+        r.manual(None)
+        r.save([])
+        r.live = True
+        with patch.object(r,'read_tasks'),patch('time.monotonic') as clock:
+            background = Image.open('work/live.png')
+            for i,image in enumerate([frozen,frozen,background,background,frozen]):
+                clock.return_value = 240+i*.48
+                stem = '11541_110107_1' if i<4 else '11770_110107_0'
+                g['capture'] = lambda *args,**kw: Image.open(folder/(stem+('_r.png' if kw else '_p.png')))
+                r.process_frame(image,42)
+                if i==1:
+                    assert r.observer.active
+                if i in (2,3):
+                    assert r.status=='复核位置' and r.observer.awaiting_reward()
+                assert r.done==([] if i<4 else [110107])
+        print('PASS real prompt and reward either side of a two-frame false jump')
     finally:
         r.root.destroy()
         tmp.cleanup()
