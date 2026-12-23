@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from preview_ui import create
 from task_tracker import Tracker
-from atlas_data import BY_ID,INFO
+from atlas_data import BY_ID,INFO,SUPPLEMENT
 from quests import QIDS,QUESTS
 from locator import Fix,BASE
 from dataclasses import replace
@@ -109,9 +109,13 @@ def puzzle_cards():
             if r.cv.type(i)=='text' and r.cv.coords(i)[0]>r.p(274):
                 l,_,u,_=r.cv.bbox(i)
                 assert l>=r.p(274)-2 and u<=r.p(618)+2,(k,r.cv.itemcget(i,'text'),l,u)
-    assert (real,missing)==(152,3)
+    if SUPPLEMENT:
+        assert (real,missing)==(156,1)
+        assert len(list((BASE/'local-points').glob('*.webp')))==444
+    else:
+        assert (real,missing)==(152,3)
     assert len(list((BASE/'puzzles').glob('*.webp')))==239
-    print('PASS all 155 puzzle cards, 152 photos, 3 position maps, above and below ground, code text and layout')
+    print(f'PASS all {real+missing} puzzle cards, {real} photos, {missing} position maps, above and below ground, code text and layout')
 
 def live_tasks():
     r.ui.chests()

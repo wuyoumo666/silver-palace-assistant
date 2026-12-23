@@ -2,16 +2,17 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.error import URLError
 from zipfile import BadZipFile, ZipFile
 import json
+import os
+import runpy
 import shutil
 import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / 'outputs'))
-from library_import import install, ready, Pack
+from library_import import install, ready, Pack, AUTHOR
 
 
 def rejected(action, errors):
@@ -35,8 +36,8 @@ def failures(folder: Path):
         z.writestr('../outside', 'unexpected')
     rejected(lambda: install(bad, dest), ValueError)
     rejected(lambda: Pack(folder, None).read('assets/../secret.webp'), ValueError)
-    with patch('library_import.urlopen', side_effect=URLError('offline')):
-        rejected(lambda: install(None, dest), URLError)
+    with patch('socket.create_connection', side_effect=AssertionError('禁止联网')):
+        rejected(lambda: install(None, dest), ValueError)
     with patch('library_import.build_points', side_effect=InterruptedError):
         rejected(lambda: install(bad, dest), InterruptedError)
     assert not (folder / 'outside').exists() and sentinel.read_bytes() == b'keep'
@@ -44,8 +45,109 @@ def failures(folder: Path):
     print('PASS damaged ZIP, no JS execution, path checks, offline, interrupted import')
 
 
+def packaged(folder: Path):
+    with patch.object(sys, 'frozen', True, create=True), patch.dict(os.environ, LOCALAPPDATA=str(folder)):
+        env = runpy.run_path(str(HERE / 'outputs' / 'locator.py'))
+    assert env['BASE'] == env['LIBRARY'] == folder / 'SilverPalaceAssistant' / 'library-map'
+    assert env['ROOT'] == HERE / 'outputs'
+    print('PASS isolated EXE map path')
+
+
+def local_pack(folder: Path):
+    source = folder / 'map'
+    source.mkdir()
+    (source / 'data.js').write_bytes(b'test')
+    zipped = folder / 'local.zip'
+    with ZipFile(zipped, 'w') as archive:
+        archive.write(source / 'data.js', 'library-main/data.js')
+    with ZipFile(zipped) as archive:
+        for pack in (Pack(source, None), Pack(zipped, archive)):
+            assert pack.read('data.js', 4) == b'test'
+            rejected(lambda: pack.read('data.js', 3), ValueError)
+            pack.remaining = 3
+            rejected(lambda: pack.read('data.js'), ValueError)
+    zipped.write_bytes(zipped.read_bytes()[:-20])
+    rejected(lambda: install(zipped, folder / 'library-map'), BadZipFile)
+    print('PASS local ZIP and folder, file and total size limits, truncated ZIP')
+
+
+def setup_links(folder: Path):
+    import tkinter as tk
+    from library_setup import Setup
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        with patch('library_setup.webbrowser.open') as browse, patch('library_setup.install') as submit:
+            ui = Setup(root, folder / 'library-map')
+            browse.assert_not_called()
+            ui.online.invoke()
+            browse.assert_called_once_with(AUTHOR)
+            submit.assert_not_called()
+            assert not ui.running and 'Gucia Library' in ui.online.cget('text')
+            browse.return_value = False
+            ui.online.invoke()
+            assert AUTHOR in ui.status.cget('text')
+            with patch.object(ui, 'start') as start, patch('library_setup.filedialog.askopenfilename', return_value='map.zip'), \
+                    patch('library_setup.filedialog.askdirectory', return_value='map'):
+                ui.zip.invoke()
+                start.assert_called_once_with(Path('map.zip'))
+                ui.folder.invoke()
+                start.assert_called_with(Path('map'))
+    finally:
+        root.destroy()
+    print('PASS manual author link, browser fallback and both local import buttons')
+
+
+def public_resources(app):
+    import math
+    import numpy as np
+    from PIL import Image
+    from locator import BASE, ROOT
+    from observations import HAS_VISION, ICON, icon_score
+    from public_guides import GUIDES, HINTS, supplement
+    from quests import QIDS, RAW, Journal
+    from task_tracker import Tracker
+    from route_plan import streets
+
+    assert not any((ROOT/name).exists() for name in (
+        'chest.png','reward.png','reward_digits.json','prompt.png','roads.json','objectives.json'))
+    assert not (BASE/'roads.json').exists() and not (BASE/'objectives.json').exists()
+    assert HAS_VISION, '需要 Windows 中英文字体才能验证自动生成的参考图'
+    for side in (20,25,30):
+        tile = Image.new('L',(35,35),60)
+        icon = ICON.resize((side,side))
+        tile.paste(icon,((35-side)//2+2,(35-side)//2),icon)
+        assert icon_score(np.asarray(tile,'f'))>.73
+    assert icon_score(np.full((35,35),60,'f'))<.58
+
+    assert len(GUIDES)==39 and len(HINTS)==20
+    for key,(title,steps) in GUIDES.items():
+        assert RAW[key]['title']==title and RAW[key]['steps']==[label for label,_ in steps]
+    renamed = {'ER0801':dict(title='另一项任务',role=True,steps=['保留原包说明'])}
+    supplement(renamed)
+    assert renamed['ER0801']['steps']==['保留原包说明']
+    tracker = Tracker(app.plan.spots)
+    for at in (10,10.25):
+        tracker.tracking(['市民差事·开箱快乐','观察四份快递包裹'],at,set())
+    assert (tracker.current,tracker.step)==(QIDS['ER0801'],2)
+    for at in (11,11.25):
+        tracker.tracking(['开箱快乐','找登记员，清点货物'],at,set())
+    assert tracker.current==QIDS['ER0801'] and tracker.step is None
+    journal = Journal(ROOT/'test-state.json')
+    journal.steps['ER0801'] = 99
+    assert journal.step(QIDS['ER0801'])==len(RAW['ER0801']['steps'])-1
+    assert not journal.path.exists()
+
+    route = app.roads.path((1268,1268),(1512,1292))
+    assert len(route)>3 and min(math.dist(p,(1384,1296)) for p in route)>90
+    assert not app.roads.path((0,0),(1512,1292))
+    blank = ROOT/'empty.png'
+    Image.new('L',(3072,2048)).save(blank)
+    assert not streets(blank)
+    print('PASS public icon, guides, ambiguous step, old saves, streets and fallback')
+
+
 def startup():
-    import runpy
     import tkinter as tk
     import capture
     from atlas_data import INFO, BY_ID, load_progress, export_progress
@@ -72,6 +174,7 @@ def startup():
         assert set(app.plan.spots) == set(INFO) and len(INFO) == len(BY_ID)
         assert set(app.plan.categories) <= {item for group in GROUPS.values() for item in group}
         assert not app.roads.edges
+        public_resources(app)
         assert all(s.name in GUIDES for s in app.plan.spots.values() if s.category == '解谜')
         app.ui.chests()
         for key in ('FC0504', 'SF0102', 'PG0501', 'FC1201'):
@@ -143,5 +246,8 @@ if __name__ == '__main__':
     else:
         with TemporaryDirectory() as temp:
             failures(Path(temp))
+            packaged(Path(temp))
+            local_pack(Path(temp))
+            setup_links(Path(temp))
             if len(sys.argv) == 2:
                 complete(Path(temp), Path(sys.argv[1]).resolve())

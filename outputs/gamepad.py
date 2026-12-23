@@ -10,10 +10,11 @@ BUTTONS = {
     'A':0x1000, 'B':0x2000, 'X':0x4000, 'Y':0x8000,
 }
 ACTIONS = {'map':'小地图', 'detail':'查看攻略', 'skip':'换一个目标',
-           'view':'切换显示', 'mark':'标记当前目标', 'undo':'撤销上次记录', 'menu':'菜单 / 回游戏'}
+           'view':'切换显示', 'mark':'标记当前目标', 'undo':'撤销上次记录',
+           'recover':'补记刚才宝箱', 'menu':'菜单 / 回游戏'}
 MODES = ('精简','仅箭头','完整面板')
 DEFAULT = {key:0x300 | BUTTONS[btn] for key,btn in zip(ACTIONS,('X','↑','Y','↓','A','B'))}
-DEFAULT['menu'] = 0
+DEFAULT['recover'] = DEFAULT['menu'] = 0
 HOLD = 1.0
 MOUSE = {4:'中键',5:'侧键后退',6:'侧键前进'}
 KEYS = {**{i:chr(i) for i in (*range(48,58),*range(65,91))},
@@ -94,6 +95,7 @@ class Controls:
             data = json.loads(self.path.read_text('utf8'))
             keys = data['keys']
             keys.setdefault('menu',0)
+            keys.setdefault('recover',0)
             if (keys.keys()==ACTIONS.keys() and
                     all(m==0 or valid(m) for m in keys.values())):
                 self.keys = keys
@@ -183,7 +185,7 @@ class Controls:
             self.peak = mask
             self.message = ''
 
-    def feed(self,mask:int|None,now:float,first:int|None,last:int|None) -> str|None:
+    def feed(self,mask:int|None,now:float,first:int|None,last:int|None,recent:int|None=None) -> str|None:
         if not self.enabled or mask is None or self.edit:
             self.reset()
             return None
@@ -200,14 +202,15 @@ class Controls:
                     self.reset()
                 return None
             self.action = action
-            self.target = last if action=='undo' else first
+            self.target = recent if action=='recover' else last if action=='undo' else first
             self.started = now
         action = self.action
-        if mask!=self.keys[action] or (action in ('mark','undo') and
-                self.target!=(last if action=='undo' else first)):
+        target = recent if action=='recover' else last if action=='undo' else first
+        hold = action in ('mark','undo','recover')
+        if mask!=self.keys[action] or (hold and self.target!=target):
             self.reset()
             return None
-        if action in ('mark','undo') and now-self.started<HOLD:
+        if hold and now-self.started<HOLD:
             return None
         self.reset()
         return action

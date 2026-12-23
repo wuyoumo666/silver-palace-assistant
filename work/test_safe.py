@@ -4,7 +4,7 @@ from preview_ui import create
 from test_task_reader import sample
 from task_reader import Reader
 from task_tracker import Tracker
-from atlas_data import BY_ID
+from atlas_data import BY_ID, SUPPLEMENT
 from locator import Fix
 
 poses = [Fix(1173,1557,340,.78466),Fix(1174,1556,339,.81068)]
@@ -19,7 +19,13 @@ def frame(buttons=(),notice=(),loot=()):
 
 def validate():
     t=Tracker(r.plan.spots)
-    assert len(t.safes)==35
+    if SUPPLEMENT:
+        assert len(t.safes)==34 and len(r.plan.locks)==32
+        assert BY_ID['SF1205'] in t.safes and t.safes[BY_ID['SF1205']].underground
+        assert r.plan.locks[BY_ID['SF0206']].code=='9527'
+        assert r.plan.locks[BY_ID['SF1301']].code=='9742'
+    else:
+        assert len(t.safes)==35
     for f in poses:
         assert t.near_safe(f,False)==safe
         assert not t.near_safe(f,True)

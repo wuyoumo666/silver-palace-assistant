@@ -3,9 +3,8 @@ from functools import partial
 from textwrap import wrap
 import math
 from PIL import Image, ImageTk, ImageOps
-from atlas_data import INFO, FLOORS, ENTRIES, relative, entry_options, offset
+from atlas_data import INFO, FLOORS, ENTRIES, relative, entry_options, offset, picture_path
 from navigation import distance
-from locator import BASE
 from theme import BG, PANEL, TEXT, DIM, MINT, GOLD, round_image
 
 GUIDES = {
@@ -20,9 +19,7 @@ GUIDES = {
 
 @lru_cache(maxsize=16)
 def load_picture(key: str, width: int, height: int, crop: tuple | None, radius: int = 0, dark: bool = False) -> Image.Image:
-    path = BASE / 'atlas' / f'{key}.webp'
-    if not path.exists():
-        path = BASE / 'puzzles' / f'{key}.webp'
+    path = picture_path(key)
     with Image.open(path) as im:
         im = im.convert('RGBA')
         if crop:
@@ -160,7 +157,7 @@ class Atlas:
         p = r.pal
         s = r.plan.spots[n]
         info = INFO.get(n, {})
-        if info.get('id') and (BASE / 'puzzles' / (info['id'] + '.webp')).exists():
+        if info.get('id') and picture_path(info['id']).exists():
             self.show(info['id'], (446, 145), (320, 188), radius=14)
         else:
             x, y = round(s.x * 2), round(s.y * 2)
@@ -203,7 +200,7 @@ class Atlas:
         r = self.r
         p = r.pal
         info = INFO.get(self.target, {})
-        if self.target > 0 or (info.get('id') and (BASE / 'puzzles' / (info['id'] + '.webp')).exists()):
+        if self.target > 0 or (info.get('id') and picture_path(info['id']).exists()):
             self.show(info['id'], (446, 145), (320, 188), radius=14)
         else:
             r.ui.tile(287, 56, 318, 178, p['panel'], 16)
@@ -264,7 +261,7 @@ class Atlas:
         r.ui.button(520, 47, 84, 30, label if self.entry_photo else '看入口',
                     partial(setattr, self, 'entry_photo', not self.entry_photo), 'on', 12, radius=15)
         key = self.entry if self.entry_photo else INFO[self.target]['id']
-        if self.entry_photo or self.target > 0 or (BASE / 'puzzles' / (key + '.webp')).exists():
+        if self.entry_photo or self.target > 0 or picture_path(key).exists():
             self.show(key, (446, 164), (304, 172), radius=14)
         else:
             r.ui.tile(294, 78, 304, 172, p['panel'], 14)

@@ -34,9 +34,24 @@ def map_box(rect: Rect, ratio: float | None = None) -> Rect:
     return x+round(95*s),y+round(47*s),side,side
 
 
+def capture_problem(frame: Image.Image) -> str:
+    """只看小地图区域。普通暗景、亮景和低对比度但仍有细节的图像不报警。"""
+    hist = frame.convert('L').histogram()
+    total = frame.width * frame.height
+    if sum(hist[:9]) >= total * .985:
+        return '黑屏'
+    if sum(hist[245:]) >= total * .96 or sum(hist[:5]+hist[251:]) >= total * .99:
+        return '曝光异常'
+    return ''
+
+
 def rim_score(frame: Image.Image) -> float:
     # 只比较半径 81 的金边与内沿。外侧是变化的街景，遇到天空时比金边还亮。
-    ring = np.asarray(frame.convert('L'),np.float32)[Y[:,[11,12,14]],X[:,[11,12,14]]]
+    gray = frame.convert('L')
+    low,high = gray.getextrema()
+    ring = np.asarray(gray,np.float32)[Y[:,[11,12,14]],X[:,[11,12,14]]]
+    if 32 <= high-low < 144:
+        ring *= 200 / (high-low)
     # 低分辨率时边缘会落在两个采样点之间。
     inner = .75*ring[:,1] + .25*ring[:,0]
     return float(np.median(ring[:,2]-inner) - .4*ring[:,2].std())
@@ -178,6 +193,20 @@ def read_region(hwnd,pos,size,out,covers=()):
         dst.DeleteDC()
         gui.ReleaseDC(0, hdc)
         gui.DeleteObject(bitmap.GetHandle())
+
+
+def chest_scene(focus: int, covers) -> Image.Image | None:
+    window = game()
+    if not window or window[0]!=focus:
+        return None
+    hwnd,w,h,_ = window
+    # 只在箱子附近取中央局部。避开助手自己弹出的实景参考图。
+    pos = round(w*.29),round(h*.26)
+    size = round(w*.42),round(h*.48)
+    x,y = gui.ClientToScreen(hwnd,pos)
+    if any(a<x+size[0] and b<y+size[1] and c>x and d>y for a,b,c,d in covers):
+        return None
+    return read_region(hwnd,pos,size,(262,185))
 
 
 def task_regions(covers,include_safe=False) -> list[Image.Image]|None:

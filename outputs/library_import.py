@@ -6,12 +6,10 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
-from urllib.request import urlopen
 from collections.abc import Callable
 from PIL import Image
 
 AUTHOR = 'https://github.com/Mercynuonuo/gucia-library-map'
-DOWNLOAD = 'https://codeload.github.com/Mercynuonuo/gucia-library-map/zip/refs/heads/main'
 CREDIT = 'Gucia Library · Hyperlayer · ' + AUTHOR
 REPORT = Callable[[str], None]
 MB = 1024 * 1024
@@ -35,16 +33,6 @@ FILES = ('city.png', 'streets_tiles.zip', 'chests.json', 'districts.json',
 def ready(path: Path) -> bool:
     return all((path / name).is_dir() if name in ('atlas', 'puzzles') else
                (path / name).is_file() for name in FILES)
-
-
-def download(dest: Path, report: REPORT) -> None:
-    report('正在连接作者的 GitHub…')
-    with urlopen(DOWNLOAD, timeout=25) as response, dest.open('xb') as out:
-        while chunk := response.read(256 * 1024):
-            out.write(chunk)
-            if out.tell() > 512 * MB:
-                raise ValueError('下载文件过大，请检查作者发布页。')
-            report(f'正在下载地图包  ·  {out.tell() / MB:.1f} MB')
 
 
 class Pack:
@@ -259,12 +247,11 @@ def build_points(pack: Pack, out: Path, report: REPORT) -> str:
     return f'{len(markers)} 个点位  ·  {len(chests)} 个常规宝箱  ·  {len(floors)} 张楼层图'
 
 
-def install(source: Path | None, dest: Path, report: REPORT = lambda _: None) -> str:
+def install(source: Path, dest: Path, report: REPORT = lambda _: None) -> str:
+    if not source:
+        raise ValueError('请选择本地 ZIP 或已解压的地图文件夹。')
     with TemporaryDirectory(dir=dest.parent, prefix='gucia-') as temp:
         work = Path(temp)
-        if source is None:
-            source = work / 'library.zip'
-            download(source, report)
         report('正在检查 Gucia Library 地图包…')
         new = work / 'new'
         (new / 'atlas').mkdir(parents=True)

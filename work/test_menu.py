@@ -19,7 +19,7 @@ def preferences(r):
     old = dict(map=768,detail=0,skip=0,view=0,mark=0,undo=0)
     pad.path.write_text(json.dumps(dict(keys=old,enabled=True,mode='精简')),'utf8')
     pad.load()
-    assert pad.keys==dict(old,menu=0) and not any(v for t in pad.bindings.values() for v in t.values())
+    assert pad.keys==dict(old,menu=0,recover=0) and not any(v for t in pad.bindings.values() for v in t.values())
     r.ui.expanded = True
     r.render()
     click(r,80,258)
@@ -47,7 +47,7 @@ def preferences(r):
     with patch('hotkeys.down',side_effect=lambda k:k==5):
         keys.poll(False,True)
     saved = Controls(pad.path)
-    assert saved.keys==dict(old,menu=48)
+    assert saved.keys==dict(old,menu=48,recover=0)
     assert saved.bindings==pad.bindings and saved.bindings['鼠标']['menu']==5
     assert saved.desktop and saved.enabled
     click(r,49,26)

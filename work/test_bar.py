@@ -41,6 +41,9 @@ def drawer(r,g):
     click(r,315,30)
     settle(r)
     assert '离线地图' not in labels(r) and '任务攻略' not in labels(r)
+    assert {'当前目标','筛选目标','记录与恢复  ›'} <= set(labels(r))
+    assert not {'开启后自动定位','宝箱探查、区域名、指引样式与配色',
+                '设置手柄、键盘和鼠标','离线地图、任务簿、进度'}.intersection(labels(r))
     assert r.ui.hit(296,210)[4]==r.ui.display
     assert '悬浮窗显示与样式' in labels(r) and '快捷键设置' in labels(r)
     assert '显示区域名' not in labels(r) and '宝箱探查' not in labels(r)

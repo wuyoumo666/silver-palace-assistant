@@ -34,7 +34,8 @@ def replay():
     try:
         still = scene(p)
         r.live = True
-        with patch.object(r,'read_tasks'),patch.dict(g,capture=lambda *_:absent), \
+        with patch.object(r,'read_tasks'),patch.dict(g,capture=lambda *_:absent,
+                chest_scene=lambda *_:Image.new('RGB',(262,185))), \
                 patch.object(r.locator,'track',return_value=p),patch('time.monotonic') as clock:
             for i in range(27):
                 clock.return_value = 20+i*.12

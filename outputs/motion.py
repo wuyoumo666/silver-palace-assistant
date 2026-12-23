@@ -1,6 +1,7 @@
-"""菜单切页只移动现有画布元素，不改变窗口焦点或透明度。"""
+"""主次菜单在同一画布内缩放，同页标签只移动局部元素。"""
 import time
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
+from island import font
 from quests import KINDS
 
 Rect = tuple[int,int,int,int]
@@ -53,14 +54,106 @@ def region(old:tuple,new:tuple,width:int) -> tuple[Rect,int,int]:
     return (275,44,617,565),9,0
 
 
+def menu_image(r) -> Image.Image:
+    """只合成助手自己的控件，窗口被遮挡时也不会读到桌面。"""
+    cv = r.cv
+    im = Image.new('RGB', (int(cv['width']),int(cv['height'])), r.ui.KEY)
+    d = ImageDraw.Draw(im)
+    photos = {str(p):p for p in r.assets._frame_refs}
+    for key in ('hud_preview','island_preview'):
+        pic = getattr(r.ui,key,None)
+        if pic:
+            photos[str(pic)] = pic
+    for i in cv.find_all():
+        kind = cv.type(i)
+        xy = cv.coords(i)
+        if kind=='image':
+            pic = photos.get(cv.itemcget(i,'image'))
+            if pic:
+                tile = ImageTk.getimage(pic)
+                im.paste(tile,cv.bbox(i)[:2],tile)
+        elif kind=='text':
+            _,size,weight = cv.tk.splitlist(cv.itemcget(i,'font'))
+            anchor = {'center':'mm','w':'lm','e':'rm'}[cv.itemcget(i,'anchor')]
+            d.text(tuple(xy),cv.itemcget(i,'text'),cv.itemcget(i,'fill'),
+                   font=font(abs(int(size)),weight=='bold'),anchor=anchor)
+        elif kind=='line':
+            d.line(xy,cv.itemcget(i,'fill'),max(1,round(float(cv.itemcget(i,'width')))))
+        elif kind in ('oval','rectangle'):
+            draw = d.ellipse if kind=='oval' else d.rectangle
+            draw(xy,cv.itemcget(i,'fill'))
+    return im
+
+
+class MenuZoom:
+    def __init__(self,r,source: Image.Image, start: tuple[int,int], end: tuple[int,int]):
+        self.source = source
+        self.target = menu_image(r)
+        self.start,self.end = start,end
+        self.left,self.top = min(start[0],end[0]),min(start[1],end[1])
+        w = max(start[0]+source.width,end[0]+self.target.width)-self.left
+        h = max(start[1]+source.height,end[1]+self.target.height)-self.top
+        # 保持同一个窗口，只在透明画布内变化大小，避免 Windows 每帧重新排版。
+        r.cv.itemconfigure('all',state='hidden')
+        r.cv.configure(width=w,height=h)
+        if start!=end:
+            r.root.geometry(f'+{self.left}+{self.top}')
+        self.sprite = r.cv.create_image(0,0,anchor='nw')
+        self.photo = None
+
+    def draw(self,r,progress: float):
+        a,b = self.source,self.target
+        x,y,w,h = (round(u+(v-u)*progress) for u,v in
+                   zip((*self.start,*a.size),(*self.end,*b.size)))
+        self.xy = x,y
+        self.box = x-self.left,y-self.top,w,h
+        # 在较小尺寸时完成交叠。高分屏只在过渡期快速采样，落位后显示原生文字。
+        fade = min(1.,max(0.,(progress-(.06 if a.width<b.width else .62))/.32))
+        sample = Image.Resampling.NEAREST if w*h>600_000 else Image.Resampling.BILINEAR
+        if fade==0:
+            frame = a.resize((w,h),sample)
+        else:
+            frame = b.resize((w,h),sample)
+            if fade<1:
+                frame = Image.blend(a.resize((w,h),sample),frame,fade)
+        self.frame = frame
+        self.photo = ImageTk.PhotoImage(frame)
+        r.cv.coords(self.sprite,*self.box[:2])
+        r.cv.itemconfigure(self.sprite,image=self.photo)
+
+    def finish(self,r):
+        r.cv.delete(self.sprite)
+        r.cv.itemconfigure('all',state='normal')
+        r.cv.configure(width=self.target.width,height=self.target.height)
+        if self.start!=self.end:
+            r.root.geometry(f'+{self.end[0]}+{self.end[1]}')
+
+
 class PageMotion:
     def __init__(self,r):
         self.r = r
         self.view = self.job = self.shade = None
         self.dx = self.dy = 0
         self.thumb = None
+        self.zoom = None
+        self.xy = (0,0)
+
+    def before(self,navigate:bool):
+        r = self.r
+        old,new = self.view,screen(r)
+        if not (navigate and old and new and r.cv.winfo_ismapped() and r.slide_job is None):
+            return None
+        if '首页' not in (old[0],new[0]) or not {old[0],new[0]}.intersection(r.ui.PAGES):
+            return None
+        if self.zoom:
+            return self.zoom.frame,self.zoom.xy
+        return menu_image(r),self.xy
 
     def cancel(self):
+        if self.zoom:
+            if self.r.cv.winfo_exists():
+                self.zoom.finish(self.r)
+            self.zoom = None
         if self.job is not None:
             if self.thumb:
                 self.thumb[0] += self.offset
@@ -70,28 +163,40 @@ class PageMotion:
         self.dx = self.dy = 0
 
     def inside(self,x:float,y:float) -> bool:
-        if self.job is None:
+        if self.job is None or self.zoom:
             return False
         a,b,c,d = self.bounds
         return a<=x<c and b<=y<d
 
     def local(self,x:int,y:int) -> tuple[float,float]:
         s = self.r.scale
+        if self.zoom:
+            left,top,w,h = self.zoom.box
+            return (x-left)*self.zoom.target.width/w/s,(y-top)*self.zoom.target.height/h/s
         if self.inside(x/s,y/s):
             return (x-self.dx)/s,(y-self.dy)/s
         return x/s,y/s
 
     def ring(self,tag:str,box:tuple):
-        if self.inside(box[0],box[1]):
+        if self.zoom:
+            self.r.cv.itemconfigure(tag,state='hidden')
+        elif self.inside(box[0],box[1]):
             self.r.cv.addtag_withtag('incoming',tag)
             self.r.cv.move(tag,self.dx,self.dy)
 
-    def present(self,navigate:bool):
+    def present(self,navigate:bool,source=None):
         r,cv = self.r,self.r.cv
         old,self.view = self.view,screen(r)
         previous = self.thumb
         self.thumb = cv.coords('thumb') if cv.find_withtag('thumb') else None
         if not (navigate and old and self.view and old!=self.view and cv.winfo_ismapped()):
+            return
+        if source:
+            self.zoom = MenuZoom(r,*source,self.xy)
+            self.duration = .19 if self.view[0]=='首页' else .225
+            self.shift = self.offset = 0
+            self.start = time.perf_counter()
+            self.step()
             return
         self.bounds,x,y = region(old,self.view,round(int(cv['width'])/r.scale))
         a,b,c,d = map(r.p,self.bounds)
@@ -122,6 +227,15 @@ class PageMotion:
         now = time.perf_counter()
         t = min(1.,(now-self.start)/self.duration)
         remaining = (1-t)**3 * (1+3*t)
+        if self.zoom:
+            if t>=1:
+                self.job = None
+                self.cancel()
+                return
+            self.zoom.draw(self.r,1-remaining)
+            delay = max(1,round(12-1000*(time.perf_counter()-now)))
+            self.job = self.r.root.after(delay,self.step)
+            return
         x,y = (round(n*remaining) for n in self.travel)
         if (x,y) != (self.dx,self.dy):
             cv.move('incoming',x-self.dx,y-self.dy)

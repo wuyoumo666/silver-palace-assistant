@@ -1,8 +1,8 @@
 import json
 import math
 from dataclasses import dataclass
-from locator import BASE, Fix
-from atlas_data import INFO
+from locator import BASE, ROOT, Fix
+from atlas_data import INFO, SUPPLEMENT
 from quests import QUESTS, position
 
 CHESTS = ('基础', '精工', '珍藏')
@@ -38,6 +38,10 @@ def catalog(chests: list[list[int]]) -> dict[int, Spot]:
             ident = -(index*10**10+n)
             tip = PUZZLES[t] if key=='enigma' else ''
             spots[ident] = Spot(x/2,y/2,category,layer['names'][t],d,bool(z),color,code,tip)
+    if BASE==ROOT and SUPPLEMENT:
+        for n in SUPPLEMENT['omit']:
+            spots.pop(n,None)
+        spots.update({int(n):Spot(**spot) for n,(_,spot) in SUPPLEMENT['add'].items()})
     for n,q in QUESTS.items():
         color = {'差事':'#75dece','轶闻':'#e4abff','流言':'#b1caff'}[q['kind']]
         spots[n] = Spot(*position(n,0),q['kind'],q['title'],q['area'],False,color)
@@ -131,18 +135,33 @@ class Planner:
                         route[i:j+1] = reversed(route[i:j+1])
         return route
 
-    def advance(self, ranked: list[int], distances: dict[int,float]) -> None:
+    def advance(self, ranked: list[int], distances: dict[int,float], reliable: bool = True) -> None:
         old = self.route[:1]
         self.route = [n for n in self.route if n in distances]
+        first = self.route[0] if self.route else None
         if old != self.route[:1]:
             self.best = math.inf
-        if self.route and distances[self.route[0]] > self.best + 48:
-            self.route.clear()
-        if not self.route or not self.enabled:
-            self.route = self.plan(ranked) if self.enabled else ranked[:3]
+        nearest = ranked[0]
+        pinned = self.pinned in distances
+        if not self.enabled:
+            # 距离几乎相同时保留原目标，避免一两像素的定位误差反复换向。
+            if first and not pinned and (not reliable or distances[first]<=distances[nearest]+4):
+                ranked = [first]+[n for n in ranked if n!=first]
+            self.route = ranked[:3]
+        else:
+            replan = not first or (pinned and first!=self.pinned)
+            if first and not pinned and reliable:
+                away = distances[first]-self.best
+                # 原路线仍在前方时不抢目标。明显绕远且经过另一处目标时就近重排。
+                replan = away>48 or (away>16 and distances[nearest]<=9 and distances[first]>24)
+            if replan:
+                self.route = self.plan(ranked)
+            elif len(self.route)<min(12,len(ranked)):
+                self.route = self.plan([first]+[n for n in ranked if n!=first])
+        if old != self.route[:1]:
             self.best = math.inf
-        if self.route:
-            self.best = min(self.best, distances[self.route[0]])
+        if reliable:
+            self.best = min(self.best,distances[self.route[0]])
 
     def targets(self, fix: Fix, hidden: set[int], under: bool) -> list[tuple]:
         key = (frozenset(self.selected),under,self.prefer,self.enabled)
@@ -166,7 +185,7 @@ class Planner:
             ranked.insert(0,self.pinned)
         else:
             self.pinned = None
-        self.advance(ranked,eligible)
+        self.advance(ranked,eligible,fix.score>=.55)
         order = self.route + [n for n in ranked if n not in self.route and eligible[n]<=162][:36]
         c,s = math.cos(math.radians(fix.angle)),math.sin(math.radians(fix.angle))
         result = []

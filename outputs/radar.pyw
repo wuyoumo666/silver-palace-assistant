@@ -4,20 +4,44 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 try:
-    from capture import capture, game, game_window, gui, task_regions, hud_bounds, screenshot_maps
+    from capture import (capture, capture_problem, game, game_window, gui, task_regions,
+                         hud_bounds, screenshot_maps, chest_scene)
 except ImportError as exc:
     if __name__ == '__main__':
         from tkinter import messagebox
         messagebox.showerror('寻宝雷达 · 缺少依赖', f'{exc}\n请在项目根目录执行\npython -m pip install -r requirements.txt')
     raise
 
-from locator import ROOT, BASE, LIBRARY, Locator, Fix, nearby
+from locator import ROOT, DATA_DIR, FROZEN, BASE, LIBRARY, Locator, Fix, nearby
 
 
 def wait_for_desktop():
     # Windows 上 Tk 首次显示可能激活面板。只在启动时等游戏切到后台。
     while game():
         time.sleep(.25)
+
+
+def open_data_directory():
+    import msvcrt
+    from tkinter import messagebox
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        lock = (DATA_DIR / 'radar.lock').open('a+b')
+    except OSError:
+        messagebox.showerror('寻宝雷达', f'无法写入数据目录，请检查空间和权限。\n{DATA_DIR}')
+        sys.exit(1)
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        messagebox.showinfo('寻宝雷达', '助手已经在运行。更新地图前，请先退出原窗口。')
+        sys.exit()
+    return lock
+
+
+if __name__ == '__main__' and FROZEN:
+    data_lock = open_data_directory()
+    if len(sys.argv) == 2 and Path(sys.argv[1]).exists():
+        sys.argv.insert(1, '--import-library')
 
 
 if __name__ == '__main__' and BASE == LIBRARY:
@@ -28,8 +52,9 @@ if __name__ == '__main__' and BASE == LIBRARY:
         source = Path(sys.argv[2]) if len(sys.argv) == 3 and sys.argv[1] == '--import-library' else None
         if not prepare(BASE, source):
             sys.exit()
-    (ROOT / 'library-user').mkdir(exist_ok=True)
+    (DATA_DIR / 'library-user').mkdir(exist_ok=True)
 
+from diagnostics import RecognitionLog
 from task_reader import Reader
 from task_tracker import Tracker
 import tkinter as tk
@@ -41,7 +66,7 @@ import math
 from PIL import Image, ImageTk, ImageEnhance
 from streets import Streets
 from roads import Roads, Point, length_of
-from observations import Observer, HAS_TEMPLATES
+from observations import Observer, HAS_VISION as HAS_TEMPLATES, strip_tier, opening_effect, glow_visible
 from navigation import View, distance, badge, live_layout, district
 from explore import Planner
 from desk import Desk
@@ -50,13 +75,13 @@ from motion import PageMotion
 from guide import Guide, ease
 from gamepad import Controls
 from play import Play
-from atlas_data import INFO, FLOORS, offset, relative, load_progress, export_progress
+from atlas_data import INFO, BY_ID, FLOORS, offset, relative, load_progress, export_progress
 from atlas_panel import Atlas
-from quests import QUESTS, QIDS, zones
+from quests import QUESTS, zones
 from quest_panel import QuestPanel
 from theme import palette, TkAssetCache, round_image
 
-STATE = ROOT / 'library-user' if BASE == LIBRARY else ROOT
+STATE = DATA_DIR / 'library-user' if BASE == LIBRARY else ROOT
 SAVE = STATE / 'progress.json'
 AUTO = STATE / 'inferred.json'
 
@@ -71,8 +96,8 @@ def direction(dx: float, dy: float) -> str:
 class Radar:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.scale = min(2.0, (root.winfo_screenheight()-102)/588, (root.winfo_screenwidth()-45)/618,
-                         max(1.1,root.winfo_screenheight()/830))
+        self.scale = min(2.2, (root.winfo_screenheight()-102)/Desk.PAGE_H,
+                         (root.winfo_screenwidth()-45)/Desk.PAGE_W, max(1.2,root.winfo_screenheight()/760))
         self.manual_scale = self.scale
         self.frame_rect = None
         self.perspective = True
@@ -97,9 +122,9 @@ class Radar:
         self.done = json.loads(SAVE.read_text('utf8')) if SAVE.exists() else []
         self.extra_path = SAVE.with_name('gucia_extra.json')
         self.extra = set(json.loads(self.extra_path.read_text('utf8'))) if self.extra_path.exists() else set()
-        # 旧版把这些任务存在网站独有点位中。读取时合并，第一次变更时再保存。
-        legacy = self.extra & QIDS.keys()
-        self.done.extend(QIDS[k] for k in sorted(legacy) if QIDS[k] not in self.done)
+        # 旧版把部分任务和收集项存在网站独有点位中。读取时合并，第一次变更时再保存。
+        legacy = self.extra & BY_ID.keys()
+        self.done.extend(BY_ID[k] for k in sorted(legacy) if BY_ID[k] not in self.done)
         self.extra -= legacy
         self.legacy_quests = bool(legacy)
         self.book = QuestPanel(self,SAVE)
@@ -112,7 +137,10 @@ class Radar:
         self.history = [row for row in self.history if row[0] in self.done or row[0] in self.inferred]
         self.reader = None
         self.reader_until = 0.
-        self.tracker = Tracker(self.plan.spots)
+        self.bad_frame = ''
+        self.bad_count = 0
+        self.diagnostics = RecognitionLog(SAVE.with_name('recognition.log'))
+        self.tracker = Tracker(self.plan.spots,self.report)
         self.next_scan = 0.
         self.scan_session = 0
         self.last_frame = None
@@ -163,7 +191,11 @@ class Radar:
 
     @cached_property
     def observer(self) -> Observer:
-        return Observer(self.city,self.points)
+        return Observer(self.city,self.points,self.report)
+
+    def report(self, reason: str, *ids: int):
+        if self.live:
+            self.diagnostics(reason,*ids)
 
     def request_close(self):
         if self.closing:
@@ -236,8 +268,8 @@ class Radar:
                 height = self.slide_height
         else:
             wide = not self.live or self.ui.page or self.book.tab or self.atlas.expanded
-            width = self.p(618 if wide and not self.compact else 274)
-            height = self.p(42 if self.compact else 588)
+            width = self.p(Desk.PAGE_W if wide and not self.compact else 274)
+            height = self.p(42 if self.compact else Desk.PAGE_H)
         self.cv.config(width=width,height=height,bg=Desk.KEY)
         if not self.play.hwnd:
             self.position(width,height)
@@ -251,9 +283,12 @@ class Radar:
             self.origin = cx,top
         x = max(0,min(cx-width//2,sw-width))
         y = max(0,min(top,sh-height-52))
+        self.motion.xy = x,y
         self.root.geometry(f'+{x}+{y}')
 
     def slide(self,from_game:bool=False):
+        if self.motion.zoom:
+            self.motion.cancel()
         if self.slide_job is not None:
             self.root.after_cancel(self.slide_job)
         self.scale = self.manual_scale
@@ -294,11 +329,27 @@ class Radar:
     def rect(self, x, y, w, h, color):
         self.cv.create_rectangle(*map(self.p, (x,y,x+w,y+h)), fill=color, outline='')
 
-    def label(self, x, y, text, size=12, color=None, anchor='w', bold=False):
-        if color is None:
-            color = self.pal['text']
-        self.cv.create_text(self.p(x), self.p(y), text=text, anchor=anchor, fill=color,
-                            font=('Microsoft YaHei UI', -self.p(size), 'bold' if bold else 'normal'))
+    def label(self, x, y, text, size=12, color=None, anchor='w', bold=False, limit=None):
+        menu = self.ui.floating or self.ui.page in Desk.PAGES
+        if menu:
+            # 共用字号，减少首次进入各页时 Windows 加载不同字体的等待。
+            if size <= 11.5:
+                size = 13
+            elif size <= 13:
+                size = 14.5
+            else:
+                size = 16 if size <= 14.5 else 18
+        px = self.p(size)
+        weight = 'bold' if bold else 'normal'
+        item = self.cv.create_text(self.p(x), self.p(y), text=text, anchor=anchor,
+                                   fill=color or self.pal['text'], font=('Microsoft YaHei UI', -px, weight))
+        if menu and limit and len(text)*size >= limit-4:
+            while px > self.p(10.5):
+                bounds = self.cv.bbox(item)
+                if not bounds or bounds[2]-bounds[0] <= self.p(limit):
+                    break
+                px -= 1
+                self.cv.itemconfigure(item, font=('Microsoft YaHei UI', -px, weight))
 
     def press(self,e):
         x,y = self.motion.local(e.x,e.y)
@@ -331,10 +382,14 @@ class Radar:
         if num in self.done:
             return
         if num in self.tracker.chests:
-            self.tracker.chest = None
+            self.tracker.recent = None
+            self.tracker.chest = self.tracker.watch = None
+            self.tracker.parts.clear()
             if 'observer' in vars(self) and num in self.observer.candidates:
                 self.observer.pending = self.observer.active = None
         self.save(self.done+[num],source=source)
+        if source:
+            self.report('已记：'+source,num)
         if num==self.tracker.current:
             self.tracker.current = self.tracker.step = None
         if num in self.plan.grids or num in self.plan.rewards:
@@ -382,6 +437,7 @@ class Radar:
         self.manual(Fix(round(u),round(w),0,1.0))
 
     def manual(self, fix: Fix | None):
+        self.check_picture(None)
         if self.live:
             self.play.stop()
             self.stop_reader()
@@ -408,6 +464,8 @@ class Radar:
             self.observer.group_clear.clear()
             self.observer.group_origin = None
             self.observer.group_blocked = False
+            self.observer.away.clear()
+            self.observer.recovered.clear()
         self.reward_until = 0.0
         self.last_drawn = None
 
@@ -417,7 +475,7 @@ class Radar:
             return
         if not messagebox.askyesno('实时模式有封号风险',
                 '国服公平运营声明禁止第三方辅助工具。实时识图可能导致封号。\n\n'
-                '开启后会在本机读取前台游戏的小地图、交互、任务栏、完成提示和奖励区域，'
+                '开启后会在本机读取前台游戏的小地图、交互、任务栏、完成提示、奖励栏及宝箱附近的画面中央区域，'
                 '自动记录匹配到的完成提示。可在设置里找回。不会保存截图。\n\n仍要开启吗？',
                 default='no',parent=self.root):
             return
@@ -426,6 +484,7 @@ class Radar:
     def start_live(self):
         self.manual(None)
         self.live = True
+        self.report('启动：图像及文字识别' if HAS_TEMPLATES else '启动：仅文字识别')
         self.ui.return_bar()
         self.ui.expanded = False
         self.root.attributes('-topmost',True)
@@ -529,7 +588,9 @@ class Radar:
             self.restore_chest(num)
         elif num in self.done:
             self.save([n for n in self.done if n!=num])
+            self.reset_scan()
             self.tracker.suppressed.add(num)
+            self.diagnostics('撤销：已恢复显示',num)
             self.plan.route.clear()
             self.plan.skipped.discard(num)
             self.notice = '已恢复显示'
@@ -548,8 +609,8 @@ class Radar:
             self.save([n for n in self.inferred if n!=num],True)
         if num in self.done:
             self.save([n for n in self.done if n!=num])
-        self.observer.pending = self.observer.active = None
-        self.tracker.chest = None
+        self.reset_scan()
+        self.diagnostics('撤销：保留宝箱，仍可凭新奖励确认',num)
         self.plan.skipped.discard(num)
         self.plan.route.clear()
         self.notice = '已恢复显示'
@@ -577,8 +638,8 @@ class Radar:
             self.moved = True
             x,y = e.x_root-self.anchor[0],e.y_root-self.anchor[1]
             if self.ui.floating:
-                frame = (0,0,self.root.winfo_screenwidth(),self.root.winfo_screenheight())
-                self.pad.position = snap(frame,x,y)
+                # 拖动中记住鼠标对应的位置，松开后再由 drop 判断是否吸附。
+                self.pad.position = (x/self.root.winfo_screenwidth(),y/self.root.winfo_screenheight())
             width,height = int(self.cv['width']),int(self.cv['height'])
             if self.play.hwnd:
                 self.root.geometry(f'{x:+d}{y:+d}')
@@ -587,20 +648,84 @@ class Radar:
                                max(0,min(y,self.root.winfo_screenheight()-height-52)))
                 self.position(width,height)
 
-    def observe(self, image: Image.Image):
+    def sync_candidates(self):
+        obs = vars(self).get('observer')
+        if not (self.tracker.chest and obs and obs.awaiting_reward()):
+            return
+        ids,start = self.tracker.chest
+        # 位置在两帧间略有偏移时，两个通道都要排除对方看到的邻箱。
+        candidates = tuple(sorted(set(ids).union(obs.candidates)))
+        obs.candidates = candidates
+        self.tracker.chest = candidates,start
+
+    def review_history(self,inferred: list[int],focus: int,visit: int | None) -> list[int]:
+        obs = self.observer
+        prior = set(self.inferred)
+        def eligible(n: int) -> bool:
+            return (n not in self.keep and n not in obs.recovered and
+                    (n not in self.plan.mechanisms or self.plan.mechanisms[n] in self.done))
+        inferred = [n for n in inferred if eligible(n)]
+        review = set(inferred)-prior
+        if focus and visit and eligible(visit):
+            review.add(visit)
+        recent = self.tracker.recall(time.monotonic(),self.done)
+        if recent in review:
+            review.discard(recent)
+            obs.away.pop(recent,None)
+            obs.empty.pop(recent,None)
+            inferred = [n for n in inferred if n!=recent or n in prior]
+            if visit==recent:
+                visit = None
+            self.report('保留：刚才出现开箱线索，暂不推测空位',recent)
+        if not review or not focus:
+            return inferred
+        scene = chest_scene(focus,[self.guide.bounds] if self.guide.bounds else [])
+        if (scene is None or glow_visible(scene) or self.tracker.lock or self.tracker.chest
+                or (self.tracker.watch and self.tracker.watch.started is not None)):
+            self.report('保留：实景不清、疑似光柱或正在交互',*sorted(review))
+            for n in review:
+                obs.away.pop(n,None)
+                obs.empty.pop(n,None)
+            return [n for n in inferred if n in prior]
+        if visit in review and visit not in inferred:
+            if obs.away.get(visit):
+                inferred.append(visit)
+                self.report('复核：离开后再次看清空地',visit)
+            else:
+                obs.away[visit] = False
+                self.report('保留：初次短暂停留，等待复核',visit)
+        for n in set(inferred)-prior:
+            obs.away.pop(n,None)
+        return inferred
+
+    def observe(self, image: Image.Image, stationary: bool = False, focus: int = 0):
         previous = self.observer.pending
         if self.fix:
-            close = nearby(self.fix, self.points, set(self.done), False)
-            prompt = capture(True, True) if close and close[0][0] <= 6 else None
-            inferred = self.observer.update(image, self.fix, set(self.done), self.inferred, prompt)
+            ignored = set(self.done)
+            local = nearby(self.fix,self.points,set(),False)
+            if stationary and (not local or local[0][0]>6) and not previous:
+                return
+            prompt = capture(True,True) if local and local[0][0]<=6 else None
+            if stationary:
+                inferred = self.inferred.copy()
+                if prompt is not None and self.fix.score>=.50:
+                    self.observer.watch_prompt(local,ignored,prompt,self.fix,time.monotonic(),inferred)
+            else:
+                inferred = self.observer.update(image,self.fix,ignored,self.inferred,prompt)
             # 找回的点位只阻止推测隐藏，仍可通过交互和奖励确认。
-            inferred = [n for n in inferred if n not in self.keep and
-                        (n not in self.plan.mechanisms or self.plan.mechanisms[n] in self.done)]
+            inferred = self.review_history(inferred,focus,None if stationary else self.observer.visit)
             if inferred != self.inferred:
-                added = len(set(inferred)-set(self.inferred))
+                added = sorted(set(inferred)-set(self.inferred))
+                removed = sorted(set(self.inferred)-set(inferred))
                 if added:
-                    self.notice = f'疑似已开 {added} 只'
+                    self.report('疑似：连续多帧看清空地',*added)
+                    self.notice = f'疑似已开 {len(added)} 只'
                     self.reward_until = time.monotonic()+3
+                if removed:
+                    self.observer.recovered.update(removed)
+                    self.report('恢复：再次看到图标或交互',*removed)
+                    if not self.plan.pinned:
+                        self.plan.route.clear()
                 self.save(inferred, True, '图标消失推测')
                 self.last_drawn = None
         self.check_reward(self.observer.pending != previous)
@@ -608,14 +733,28 @@ class Radar:
     def check_reward(self, prompt_visible: bool) -> None:
         # 即使已经走远或小地图被动画遮挡，也要继续检查刚刚交互的箱子。
         if not self.observer.awaiting_reward():
+            if self.observer.pending:
+                self.report('未记：图像奖励等待超时',*self.observer.candidates)
+                self.observer.pending = None
             return
+        if self.tracker.lock:
+            self.report('未记：正在开锁，忽略普通箱图像奖励',*self.observer.candidates)
+            self.observer.pending = self.observer.active = None
+            return
+        self.sync_candidates()
         strip = capture(reward=True,wide=True)
         if strip is None:
             return
         num = self.observer.read_reward(strip, prompt_visible)
+        if num is None and self.observer.pending is None:
+            self.tracker.recent = None
+        elif prompt_visible and not self.observer.reward_visible:
+            self.tracker.remember(self.observer.candidates,time.monotonic(),self.done,prompt=True)
         if num is not None and num not in self.done:
             # 图像匹配和文字识别采用相同的相邻箱限制。
-            if len(self.observer.candidates)>1 and self.observer.tiers[num]!=1:
+            if (num in self.tracker.suppressed or not self.tracker.unique_chest(num,self.observer.candidates)
+                    or (len(self.observer.candidates)>1 and self.observer.tiers[num]!=1)):
+                self.report('未记：已撤销或无法区分相邻宝箱',*self.observer.candidates)
                 return
             self.confirm(num,'开箱奖励')
             self.notice = '奖励已记'
@@ -636,19 +775,22 @@ class Radar:
         if self.reader:
             self.reader.close()
             self.reader = None
-        self.tracker = Tracker(self.plan.spots)
+        self.tracker = Tracker(self.plan.spots,self.report)
         self.next_scan = 0.
 
-    def reset_scan(self):
+    def reset_scan(self, reason='中断：切换窗口或识别状态'):
         self.scan_session += 1
-        self.tracker.last_goal = self.tracker.last_event = None
-        self.tracker.lock = self.tracker.chest = None
-        self.tracker.lock_reward = self.tracker.chest_reward = False
+        self.tracker.cancel_chest(reason)
+        self.tracker.cancel_lock(reason)
+        self.tracker.reset()
         if 'observer' in vars(self):
+            if self.observer.pending:
+                self.report(reason,*self.observer.candidates)
             self.observer.active = self.observer.pending = None
             self.observer.empty.clear()
             self.observer.group_clear.clear()
             self.observer.group_origin = None
+            self.observer.away.clear()
 
     def read_tasks(self,focus):
         self.reader_until = time.monotonic()+15
@@ -657,13 +799,20 @@ class Radar:
         reader = self.reader
         now = time.monotonic()
         if not reader.results.empty():
-            regions,(at,window,session,fix,under) = reader.results.get_nowait()
-            if (window==focus and session==self.scan_session and under==self.under
-                    and now-at<1.5 and gui.GetForegroundWindow()==window):
-                self.apply_text(regions,fix,under,at)
+            regions,(at,window,session,fix,under,tier,effect) = reader.results.get_nowait()
+            if session!=self.scan_session or window!=focus or under!=self.under:
+                self.tracker.reset()
+                self.report('丢弃：识别已重置或楼层、窗口变化')
+            elif gui.GetForegroundWindow()!=window:
+                self.report('丢弃：游戏已切出')
+            elif now-at>=1.5:
+                self.report('丢弃：文字识别耗时过长')
+            else:
+                self.apply_text(regions,fix,under,at,tier,effect)
+        if reader.failed:
+            self.ui.environment_tip('OCR')
         if reader.busy or reader.failed or now<self.next_scan:
             return
-        self.next_scan = now+.30
         covers = [self.guide.bounds] if self.guide.bounds else []
         if self.play.frame in (None,'完整面板') and self.root.winfo_ismapped():
             x,y = self.root.winfo_rootx(),self.root.winfo_rooty()
@@ -671,15 +820,34 @@ class Radar:
         scan_buttons = False
         if self.pad.chests and not self.under:
             lock = self.tracker.near_lock(self.fix,False)
-            scan_buttons = (self.tracker.lock or self.tracker.chest or (lock and lock not in self.done)
-                            or any(n not in self.done for n in self.tracker.near_chests(self.fix,False)))
+            ids = self.tracker.reward_ids(self.fix)
+            scan_buttons = bool(self.tracker.lock or self.tracker.chest or self.tracker.watch or (lock and lock not in self.done)
+                                or any(n not in self.done for n in ids))
+            if scan_buttons and not (self.tracker.lock or self.tracker.chest) and (ids or lock):
+                self.report('扫描：附近有交互目标',*ids,*((lock,) if lock else ()))
+        waiting = (self.tracker.chest or self.tracker.last_event or (self.tracker.lock and self.tracker.parts)
+                   or (self.tracker.watch and (self.tracker.watch.clean<2 or self.tracker.watch.started is not None)))
+        self.next_scan = now+(.16 if waiting else .22 if scan_buttons else .30)
         parts = task_regions(covers,True) if scan_buttons else task_regions(covers)
         if parts and gui.GetForegroundWindow()==focus:
-            reader.submit(parts,(now,focus,self.scan_session,self.fix,self.under))
+            tier,effect = None,False
+            if HAS_TEMPLATES and scan_buttons and not lock and (ids or self.tracker.watch or self.tracker.chest):
+                # 防止区域采完后切换窗口，将其他画面的数字串到本次结果中。
+                window = game()
+                strip = capture(reward=True) if window and window[0]==focus else None
+                tier = strip_tier(strip) if strip is not None else None
+                if tier is None:
+                    tier = strip_tier(parts[2])
+                if tier is not None:
+                    effect = opening_effect(chest_scene(focus,covers))
+            reader.submit(parts,(now,focus,self.scan_session,self.fix,self.under,tier,effect))
+        elif scan_buttons:
+            self.report('丢弃：游戏已切出' if gui.GetForegroundWindow()!=focus else '丢弃：未取得交互区画面')
 
-    def apply_text(self,regions,fix,under,at):
+    def apply_text(self,regions,fix,under,at,tier=None,effect=False):
         prior = self.tracker.current,self.tracker.step
-        event = self.tracker.feed(regions,fix,under,at,set(self.done))
+        self.sync_candidates()
+        event = self.tracker.feed(regions,fix,under,at,set(self.done),tier,effect)
         if prior!=(self.tracker.current,self.tracker.step):
             self.last_drawn = None
         if event and (self.pad.chests or event[0] not in self.plan.chests):
@@ -688,6 +856,20 @@ class Radar:
             self.reward_until = time.monotonic()+3
             self.confirm(n,source)
             self.last_drawn = None
+
+    def remind_recovery(self,now: float):
+        item = self.tracker.recent
+        if not item or item.reminded or not item.paid or now-item.at<1.6:
+            return
+        n = self.play.recover_target(now)
+        if n is None or self.play.hint or self.reward_active() or self.play.mode=='隐藏':
+            return
+        item.reminded = True
+        key = INFO[n]['id']
+        self.report('待核对：新奖励未能自动确认',n)
+        tip = '可补记' if self.ui.shortcut_hint('recover') else '待核对'
+        self.play.notify(f'{key} · {tip}')
+        self.last_drawn = None
 
     def process_frame(self, image: Image.Image, focus: int) -> None:
         now = time.monotonic()
@@ -700,23 +882,31 @@ class Radar:
                 self.observer.empty.clear()
                 self.observer.group_clear.clear()
                 self.observer.group_origin = None
-            if self.pad.chests and self.observer.awaiting_reward():
-                prompt = capture(True, True)
-                if prompt is not None:
-                    self.check_reward(self.observer.sees_prompt(prompt))
+            if not self.under and self.pad.chests and HAS_TEMPLATES:
+                self.observe(image,stationary=True)
             self.read_tasks(focus)
             return
         self.last_frame,self.frame_time = frame,now
         previous = self.locator.last
         self.fix = self.locator.track(image)
         if previous and self.fix and math.hypot(previous.x-self.fix.x,previous.y-self.fix.y)>24:
-            self.reset_scan()
+            self.reset_scan('中断：位置大幅变化')
         self.status = '复核位置' if self.locator.candidate else '已定位' if self.fix else '未匹配'
         if self.under and self.fix:
             self.entry_fix = self.fix
         elif not self.under and self.pad.chests and HAS_TEMPLATES:
-            self.observe(image)
+            self.observe(image,focus=focus)
         self.read_tasks(focus)
+
+    def check_picture(self, image: Image.Image | None) -> None:
+        problem = capture_problem(image) if image is not None and not self.fix else ''
+        if problem and problem==self.bad_frame:
+            self.bad_count += 1
+        else:
+            self.bad_frame = problem
+            self.bad_count = int(bool(problem))
+        if self.bad_count==8:
+            self.ui.environment_tip(problem)
 
     def tick(self):
         self.tick_job = None
@@ -738,8 +928,12 @@ class Radar:
         except Exception as exc:
             self.fix, self.status = None, '截取失败'
             self.problem = str(exc)[:28]
+        self.check_picture(image if active else None)
         self.play.focus(active)
         self.play.expire()
+        self.play.update_area(time.monotonic())
+        if active and image is not None and self.status!='截取失败':
+            self.remind_recovery(time.monotonic())
         if self.minimized and not gui.IsIconic(self.play.panel()):
             self.minimized = False
             self.last_drawn = None
@@ -758,7 +952,8 @@ class Radar:
             self.observer.group_origin = None
             self.observer.group_blocked = False
         if self.under:
-            self.tracker.chest = self.tracker.lock = None
+            self.tracker.cancel_chest('中断：切换地下')
+            self.tracker.cancel_lock('中断：切换地下')
             self.observer.pending = None
             if self.fix is None and self.entry_fix:
                 self.fix,self.status = self.entry_fix,'入口参考'
@@ -799,9 +994,10 @@ class Radar:
         return length_of(self.walk),x,y
 
     def render(self,navigate:bool=False):
+        source = self.motion.before(navigate)
         self.motion.cancel()
         self.draw_content()
-        self.motion.present(navigate)
+        self.motion.present(navigate,source)
         if self.ui.selection:
             if any(b[:4]==self.ui.selection for b in self.ui.hits):
                 self.ui.highlight()
@@ -886,6 +1082,8 @@ class Radar:
             return
         area = self.current_area() if self.play.mode!='仅箭头' else ''
         if self.status not in ('已定位','入口参考') or not (self.boxes or self.password):
+            if self.play.area_note and area and not peek and not hint:
+                hint = self.play.area_note
             if peek or (not hint and self.play.locating() and self.play.mode=='精简'):
                 hint = '暂无目标，请检查筛选' if self.fix else '定位中 · 请露出小地图'
             if hint or area:
@@ -909,7 +1107,10 @@ class Radar:
             text = f'{self.plan.spots[n].name[:8]}   {mode}{distance(d)}'
             diff = relative(self.atlas.reference,n)
             if diff and diff!='大致同高':
-                text += '  '+diff
+                text += '  比参照点'+diff
+        if (self.play.area_note and area and self.play.mode=='精简' and not peek
+                and not self.password and not self.atlas.entry and self.boxes and self.boxes[0][0]>16):
+            text = self.play.area_note
         if self.play.mode=='仅箭头' and not peek:
             text = ''
         self.guide.show(hint or text,x,y)

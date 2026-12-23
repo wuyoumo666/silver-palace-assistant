@@ -3,17 +3,35 @@ import json
 import math
 import re
 from pathlib import Path
-from locator import BASE, Fix
+from locator import BASE, ROOT, Fix
 from quests import QIDS
 
 DATA = json.loads((BASE/'gucia.json').read_text('utf8'))
 INFO = {int(k):v for k,v in DATA['points'].items()}
 INFO.update({num:{'id':key} for key,num in QIDS.items()})
+# 仅旧版源码目录读取本机增量，Library 和独立 EXE 使用各自导入的地图。
+LOCAL = ROOT / 'local-points'
+SUPPLEMENT = {}
+if BASE==ROOT and (LOCAL/'extra.json').is_file():
+    SUPPLEMENT = json.loads((LOCAL/'extra.json').read_text('utf8'))
+    INFO.update({int(n):record for n,(record,_) in SUPPLEMENT['add'].items()})
 BY_ID = {v['id']:n for n,v in INFO.items()}
+for key,notes in SUPPLEMENT.get('notes',{}).items():
+    INFO[BY_ID[key]].update(notes)
 FLOORS = DATA['floors']
 ENTRIES = DATA['entries']
-EXTRA = frozenset(DATA['extra']) - QIDS.keys()
+EXTRA = frozenset(DATA['extra']) - BY_ID.keys()
 ALIASES = {'RR0103':'RR0102', 'NT1201':'PP1202', 'NT1202':'PP1203'}
+
+
+def picture_path(key: str) -> Path:
+    name = key+'.webp'
+    path = BASE/'atlas'/name
+    if not path.is_file():
+        path = BASE/'puzzles'/name
+    if SUPPLEMENT and not path.is_file():
+        return LOCAL/name
+    return path
 
 
 def relative(a: int | None, b: int) -> str:

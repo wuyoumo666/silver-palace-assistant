@@ -1,13 +1,17 @@
 from dataclasses import dataclass
 from pathlib import Path
 import math
+import os
 import sys
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parent
-LIBRARY = ROOT / 'library-map'
-BASE = ROOT if (ROOT/'chests.json').is_file() and '--import-library' not in sys.argv else LIBRARY
+# 单文件版每次启动都会解压到临时目录，地图和进度必须另存。
+FROZEN = getattr(sys, 'frozen', False)
+DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'SilverPalaceAssistant' if FROZEN else ROOT
+LIBRARY = DATA_DIR / 'library-map'
+BASE = ROOT if not FROZEN and (ROOT/'chests.json').is_file() and '--import-library' not in sys.argv else LIBRARY
 RADIUS = 54
 DEG = np.deg2rad(np.arange(360))[:, None]
 RAD = np.arange(67, 94)
@@ -28,10 +32,13 @@ def compass(frame: Image.Image) -> int | None:
     ring = np.asarray(frame, np.float32)[Y, X]
     centers = ring[:, 10:17].mean(1)
     sides = (ring[:, 2:6].mean(1) + ring[:, 20:24].mean(1)) / 2
-    diff = (centers - sides).reshape(4, 90).mean(0)
-    smooth = sum(np.roll(diff, i) for i in range(-5, 6)) / 11
+    diff = (centers - sides).reshape(4, 90)
+    arcs = sum(np.roll(diff, i, axis=1) for i in range(-5, 6)) / 11
+    smooth = arcs.mean(0)
     angle = int(smooth.argmin())
-    if smooth[angle] > -17 or np.ptp(smooth) < 21:
+    # 与同一圈背景比较，至少三枚字母同时有暗底，避免把低亮噪声放大成方向。
+    depth = np.median(smooth) - smooth[angle]
+    if depth < max(4., 1.5 * smooth.std()) or np.count_nonzero(arcs[:, angle] < -3) < 3:
         return None
     return angle
 
@@ -121,6 +128,9 @@ class Locator:
         angle = compass(frame)
         if angle is None:
             return None
+        low, high = frame.getextrema()
+        if high - low < 144:
+            frame = ImageOps.autocontrast(frame, cutoff=1)
         angles = [angle + i * 90 for i in range(4)]
         if self.last:
             prev = self.last

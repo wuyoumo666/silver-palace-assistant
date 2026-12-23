@@ -2,14 +2,13 @@
 from pathlib import Path
 from queue import SimpleQueue
 from threading import Event, Thread
-from urllib.error import URLError
 from zipfile import BadZipFile
 import tkinter as tk
 from tkinter import filedialog
 import webbrowser
 
 from library_import import AUTHOR, install
-from observations import HAS_TEMPLATES
+from observations import HAS_VISION
 from theme import BG, TEXT, GOLD, DIM, TILE, INK, WARN_FG
 
 
@@ -28,25 +27,26 @@ class Setup:
         root.resizable(False, False)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.bind('<Escape>', lambda _: self.close())
-        self.label('GUCIA LIBRARY    /    HYPERLAYER', GOLD, 9)
-        self.label('导入白银城地图', TEXT, 18, True).pack_configure(pady=(6, 8))
-        self.label('底图、点位和实景图将保存在本机。导入后可离线使用。', TEXT, 10)
-        hint = '已加载本机开箱模板，启用识别后自动校准。' if HAS_TEMPLATES else '无模板时用中文识别记开箱，不推测旧箱。'
-        self.label(hint + '实时读屏默认关闭。', DIM, 10)
-        self.online = self.button('从作者 GitHub 下载并导入', lambda: self.start(None), True)
-        self.online.pack(fill='x', pady=(22, 8))
+        self.label('白银之城 · 导入地图', TEXT, 18, True).pack_configure(pady=(0, 14))
+        self.label('Gucia Library  ·  五号 / Hyperlayer', GOLD, 12, True)
+        self.label('五号制作的免费全收集地图，可以对照实景找宝箱、跟着萤火虫走路线，', TEXT, 10)
+        self.label('还能按街区查看漏掉的收集项。喜欢这张地图，欢迎给原项目点个 Star！', TEXT, 10)
+        self.online = self.button('前往 Gucia Library 作者仓库下载地图包 ↗', self.open_author, True)
+        self.online.pack(fill='x', pady=(18, 8))
+        self.label('在作者仓库点 Code → Download ZIP，下载完成后回到这里导入。', TEXT, 10).pack_configure(pady=(0, 12))
         row = tk.Frame(root, bg=BG)
         row.pack(fill='x')
         self.zip = self.button('选择本地 ZIP', self.choose_zip, parent=row)
         self.folder = self.button('选择已解压文件夹', self.choose_folder, parent=row)
         self.zip.pack(side='left', fill='x', expand=True, padx=(0, 4))
         self.folder.pack(side='right', fill='x', expand=True, padx=(4, 0))
-        self.status = self.label('下载约 175 MB，也可选择作者的完整玩家包。', DIM, 10)
+        hint = '实时读屏默认关闭。' if HAS_VISION else '自动记开箱需要 Windows 简体中文文字识别。'
+        self.status = self.label('导入后可离线使用，更新地图保留进度。' + hint, DIM, 10)
         self.status.pack_configure(pady=(18, 8))
         self.status.configure(wraplength=self.online.winfo_reqwidth()+135)
         bottom = tk.Frame(root, bg=BG)
         bottom.pack(fill='x')
-        link = self.button('查看作者与授权说明 ↗', lambda: webbrowser.open(AUTHOR), parent=bottom)
+        link = self.button('查看原作者的素材说明 ↗', lambda: self.open_author('#数据素材与第三方组件'), parent=bottom)
         link.configure(bg=BG, fg=GOLD, padx=0)
         link.pack(side='left')
         self.exit = self.button('退出', self.close, parent=bottom)
@@ -63,6 +63,14 @@ class Setup:
                          bg=GOLD if primary else TILE, fg=INK if primary else TEXT,
                          activebackground=TEXT, activeforeground=INK, relief='flat', bd=0,
                          padx=14, pady=9, font=('Microsoft YaHei UI', 10, 'bold' if primary else 'normal'))
+
+    def open_author(self, section: str = ''):
+        try:
+            if webbrowser.open(AUTHOR + section):
+                return
+        except (OSError, webbrowser.Error):
+            pass
+        self.status.configure(text='请用浏览器打开 ' + AUTHOR, fg=WARN_FG)
 
     def choose_zip(self):
         name = filedialog.askopenfilename(parent=self.root, title='选择 Gucia Library 完整地图包',
@@ -83,7 +91,7 @@ class Setup:
         else:
             self.root.destroy()
 
-    def start(self, source: Path | None):
+    def start(self, source: Path):
         if self.running:
             return
         self.running = True
@@ -99,13 +107,11 @@ class Setup:
             raise Cancelled
         self.queue.put(('status', text))
 
-    def worker(self, source: Path | None):
+    def worker(self, source: Path):
         try:
             result = install(source, self.dest, self.report)
         except Cancelled:
             self.queue.put(('cancel', ''))
-        except (URLError, TimeoutError):
-            self.queue.put(('error', '连接 GitHub 失败。可从作者页下载 ZIP 后选择本地导入。'))
         except BadZipFile:
             self.queue.put(('error', 'ZIP 不完整或已损坏，请重新下载作者的地图包。'))
         except PermissionError:
@@ -116,12 +122,16 @@ class Setup:
             self.queue.put(('done', result))
 
     def poll(self):
-        while not self.queue.empty():
+        if not self.queue.empty():
+            # 导入很快时，一次刷新只显示最新进度。
             action, text = self.queue.get()
+            while action == 'status' and not self.queue.empty():
+                action, text = self.queue.get()
             if action == 'status':
                 if not self.cancel.is_set():
                     self.status.configure(text=text)
-                continue
+                self.root.after(80, self.poll)
+                return
             self.running = False
             if action == 'cancel':
                 self.root.destroy()

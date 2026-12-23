@@ -3,7 +3,7 @@ import json
 import math
 from functools import lru_cache
 from heapq import heappop, heappush
-from locator import BASE, Fix
+from locator import BASE, LIBRARY, Fix
 
 Point = tuple[float,float]
 Edge = tuple[Point,Point]
@@ -17,11 +17,16 @@ class Roads:
     def __init__(self):
         self.links: dict[Point,dict[Point,float]] = {}
         self.edges: list[Edge] = []
-        if not (BASE/'roads.json').is_file():
-            return
-        for line in json.loads((BASE/'roads.json').read_text('utf8')):
+        self.pending = BASE==LIBRARY
+        if not self.pending and (BASE/'roads.json').is_file():
+            self.connect(json.loads((BASE/'roads.json').read_text('utf8')))
+
+    def connect(self, lines: list[list[int]]) -> None:
+        for line in lines:
             points = [(x*4,y*4) for x,y in zip(line[::2],line[1::2])]
             for a,b in zip(points,points[1:]):
+                if a==b:
+                    continue
                 self.edges.append((a,b))
                 self.links.setdefault(a,{})[b] = math.dist(a,b)
                 self.links.setdefault(b,{})[a] = math.dist(a,b)
@@ -60,6 +65,10 @@ class Roads:
     @lru_cache(maxsize=64)
     def path(self, start: Point, end: Point) -> tuple[Point,...]:
         direct = math.dist(start,end)
+        if direct>=32 and self.pending:
+            from route_plan import streets
+            self.pending = False
+            self.connect(streets(BASE/'city.png'))
         if not self.edges or direct<32:
             return ()
         d1,first,edge = self.nearest(start)
@@ -70,6 +79,8 @@ class Roads:
         stops = [start,first]
         if edge!=finish:
             tree = self.towards(end)
+            if edge[0] not in tree:
+                return ()
             options = []
             for node in edge:
                 leg = [first,node]

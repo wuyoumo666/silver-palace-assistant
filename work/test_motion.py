@@ -11,8 +11,12 @@ from test_bar import click
 def settle(r):
     deadline = time.perf_counter()+1.5
     frames = set()
+    zoom = r.motion.zoom
+    sizes = []
     while r.motion.job:
         frames.add(r.motion.job)
+        if zoom:
+            sizes.append(zoom.box[2:])
         # update() 在高分屏下会一次执行多帧。逐个取事件，按计时器编号去重。
         if not r.root.tk.dooneevent(_tkinter.ALL_EVENTS | _tkinter.DONT_WAIT):
             time.sleep(.001)
@@ -20,6 +24,14 @@ def settle(r):
     assert r.motion.shade is None and not r.cv.find_withtag('veil')
     assert not r.cv.find_withtag('incoming') and not r.motion.dx and not r.motion.dy
     assert not r.motion.offset and len(frames)>=3
+    assert r.motion.zoom is None
+    if r.ui.page in r.ui.PAGES:
+        assert (int(r.cv['width']),int(r.cv['height']))==(r.p(r.ui.PAGE_W),r.p(r.ui.PAGE_H))
+    if zoom:
+        assert len(set(sizes))>=3
+        assert sizes==sorted(sizes,reverse=zoom.source.width>zoom.target.width)
+        assert (int(r.cv['width']),int(r.cv['height']))==zoom.target.size
+        assert all(r.cv.itemcget(i,'state')!='hidden' for i in r.cv.find_all())
     # 动画之后按钮、图片和文字必须与静态重画完全对齐。
     def layout():
         return [(r.cv.type(i),r.cv.coords(i)) for i in r.cv.find_all()]
@@ -27,6 +39,13 @@ def settle(r):
     r.render()
     assert before==layout()
     return len(frames)
+
+
+def during_zoom(r,x,y):
+    zoom = r.motion.zoom
+    left,top,w,h = zoom.box
+    return SimpleNamespace(x=left+round(r.p(x)*w/zoom.target.width),
+                           y=top+round(r.p(y)*h/zoom.target.height))
 
 
 def check(r,scale):
@@ -42,10 +61,14 @@ def check(r,scale):
     r.escape(None)
     settle(r)
     click(r,90,258)
-    assert r.motion.job and r.motion.dy>0
-    assert r.motion.local(r.p(50),r.p(30))==(r.p(50)/scale,r.p(30)/scale)
-    # 特意点第一行下缘。若没换算动画偏移，这里会改到下一行。
-    r.press(SimpleNamespace(x=r.p(400),y=r.p(168)+r.motion.dy))
+    assert r.motion.job and r.motion.zoom
+    assert r.motion.zoom.source.width < r.motion.zoom.target.width
+    # 点击放大中的返回键和第一行下缘，检查标题和正文都能按当前画面命中。
+    r.motion.zoom.draw(r,.67)
+    event = during_zoom(r,50,30)
+    x,y = r.motion.local(event.x,event.y)
+    assert abs(x-50)<1.5 and abs(y-30)<1.5 and r.ui.hit(x,y)[4]==r.ui.back
+    r.press(during_zoom(r,400,168))
     assert r.pad.edit=='map' and not r.motion.job
     r.escape(None)
     click(r,136,99)
@@ -70,7 +93,10 @@ def check(r,scale):
     assert r.motion.job and r.ui.group=='采集材料'
     frames.append(settle(r))
     r.escape(None)
-    click(r,271,255)
+    r.motion.zoom.draw(r,.86)
+    size = r.motion.zoom.frame.size
+    r.press(during_zoom(r,271,255))
+    assert r.ui.page=='更多' and r.motion.zoom.source.size==size
     settle(r)
     click(r,344,320)
     frames.append(settle(r))
@@ -89,7 +115,7 @@ def check(r,scale):
     r.escape(None)
     assert r.motion.job
     r.play.focus(42)
-    assert r.motion.job is None and r.motion.shade is None
+    assert r.motion.job is None and r.motion.shade is None and r.motion.zoom is None
     r.play.focus(None)
     print('PASS scale',scale,'animation ticks',frames)
 
@@ -103,7 +129,7 @@ if __name__=='__main__':
         r.root.report_callback_exception=lambda *args:errors.append(args)
         r.render()
         g['show_desktop'](r.root)
-        for scale in (1.,1.35,2.):
+        for scale in (1.,1.35,2.,2.2):
             check(r,scale)
         assert not errors,errors
         g['capture'].assert_not_called()

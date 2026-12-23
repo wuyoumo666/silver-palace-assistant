@@ -45,6 +45,9 @@ def recognize(proc,parts) -> list[list[str]]:
     return lines
 
 
+OCR_SCRIPT = ROOT / 'read_tasks.ps1'
+
+
 class Reader:
     def __init__(self):
         self.jobs = queue.Queue()
@@ -57,7 +60,7 @@ class Reader:
     def run(self):
         try:
             with subprocess.Popen(['powershell.exe','-NoLogo','-NoProfile','-NonInteractive',
-                                   '-File',str(ROOT/'read_tasks.ps1')],stdin=subprocess.PIPE,
+                                   '-File',str(OCR_SCRIPT)],stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                                   creationflags=subprocess.CREATE_NO_WINDOW) as proc:
                 self.proc = proc

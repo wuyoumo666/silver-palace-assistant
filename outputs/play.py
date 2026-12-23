@@ -3,6 +3,8 @@ import ctypes
 import os
 import math
 from navigation import METRES
+from explore import CHESTS
+from atlas_data import ENTRIES, INFO
 from capture import game_window
 import time
 import win32con as wc
@@ -20,7 +22,12 @@ class Play:
         self.until = 0.
         self.approach: tuple[int,float] | None = None
         self.previewed: set[int] = set()
+        self.helped: set[int] = set()
+        self.search = self.help_target = None
+        self.zone = self.arriving = self.area_note = ''
+        self.arrived_at = self.area_until = 0.
         self.scene_id = None
+        self.scene_entry = ''
         self.quest_shown = None
         self.frame = None
         self.hint = ''
@@ -44,6 +51,7 @@ class Play:
     def focus(self,hwnd):
         if hwnd==self.hwnd:
             return
+        self.keys.watch_menu()
         self.r.motion.cancel()
         self.r.guide.hide()
         self.hwnd = hwnd
@@ -59,6 +67,8 @@ class Play:
             self.r.ui.expanded = False
         self.hint = ''
         self.peek = self.approach = self.scene_id = None
+        self.search = self.help_target = None
+        self.area_note = self.arriving = ''
         self.r.pad.record(None)
         self.r.pad.reset()
         self.r.last_drawn = None
@@ -69,9 +79,12 @@ class Play:
             self.job = None
         self.focus(None)
         self.previewed.clear()
+        self.helped.clear()
+        self.zone = ''
         self.quest_shown = None
         self.target = self.pending_game = None
         self.switching = False
+        self.keys.watch_menu()
         self.keys.register(0)
         self.keys.reset()
         self.r.pad.reset()
@@ -180,6 +193,7 @@ class Play:
             self.switching = False
             r.tick_job = r.root.after(30,r.tick) if ticking else None
             if foreground==dest:
+                r.report('菜单：已展开' if dest==self.panel() else '菜单：已回游戏')
                 if dest==self.panel():
                     self.open_menu(source)
                 else:
@@ -187,12 +201,14 @@ class Play:
                     self.window('精简')
                     r.frame_rect = None
             elif foreground==source and source==self.hwnd:
+                r.report('菜单：未获得焦点，请按 Alt+Tab')
                 self.pending_game = source
                 self.pending_until = time.monotonic()+6
                 self.peek = None
                 self.notify('菜单未打开 · 请按 Alt+Tab')
                 r.render()
             elif foreground==source:
+                r.report('菜单：未能回游戏，请按 Alt+Tab')
                 self.notify('请用 Alt+Tab 切换')
                 r.ui.return_bar()
                 r.render()
@@ -276,12 +292,25 @@ class Play:
             first = None  # 攻略与路线首站可以不同，不能把首站误标成已收。
         return first,r.done[-1] if r.done else None
 
+    def recover_target(self,now:float) -> int|None:
+        r = self.r
+        if r.live and r.pad.chests and not r.under:
+            return r.tracker.recall(now,r.done)
+        return None
+
+    def recover_hint(self,n:int|None) -> str:
+        if n is None:
+            return '暂无可补记的宝箱'
+        return '按住补记 · '+self.r.plan.spots[n].category+' '+INFO[n]['id']
+
     def check(self,mask:int|None,now:float):
         r = self.r
         first,last = self.targets()
-        action = r.pad.feed(mask,now,first,last)
+        action = r.pad.feed(mask,now,first,last,self.recover_target(now))
         hint = ''
-        if r.pad.action in ('mark','undo'):
+        if r.pad.action=='recover':
+            hint = self.recover_hint(r.pad.target)
+        elif r.pad.action in ('mark','undo'):
             n = r.pad.target
             verb = '标记' if r.pad.action=='mark' else '撤销'
             if n in r.plan.spots:
@@ -302,6 +331,7 @@ class Play:
             self.toggle()
             return
         if action in ('map','detail'):
+            self.help_target = self.search = None
             mode = 'quest' if action=='detail' and r.book.tracked() else action
             self.peek = None if self.peek==mode else mode
             self.until = now+(7 if action=='map' else 15)
@@ -317,6 +347,13 @@ class Play:
                 self.notify('已撤销 · '+r.plan.spots[last].name[:8])
             else:
                 self.notify('没有可撤销的记录')
+        elif action=='recover':
+            n = self.recover_target(now)
+            if n is None:
+                self.notify(self.recover_hint(None))
+            else:
+                r.confirm(n,'快捷补记')
+                self.notify('已补记 · '+INFO[n]['id'])
         elif first is None:
             self.notify('请等待定位和目标')
         elif action=='skip':
@@ -338,19 +375,32 @@ class Play:
         self.r.notice = text
         self.r.reward_until = time.monotonic()+1.6
 
+    def scene_distance(self,n: int) -> float:
+        r = self.r
+        entry = ENTRIES.get(r.atlas.entry) if n==r.atlas.target else None
+        spot = r.plan.spots[n]
+        x,y = (entry['x'],entry['y']) if entry else (spot.x,spot.y)
+        return math.hypot(x-r.fix.x,y-r.fix.y)
+
     def nearby_scene(self) -> int | None:
         r = self.r
         if (not self.hwnd or not r.live or not r.hud or self.mode!='精简' or self.pending_game
-                or r.status!='已定位' or not r.fix or r.fix.score<.55 or r.under):
+                or r.status!='已定位' or not r.fix or r.fix.score<.55 or (r.under and not r.atlas.entry)):
             return None
+        if r.atlas.entry!=self.scene_entry:
+            self.scene_entry = r.atlas.entry
+            self.previewed.discard(r.atlas.target)
+            self.helped.discard(r.atlas.target)
+            self.approach = self.search = None
         for i in tuple(self.previewed):
-            spot = r.plan.spots[i]
-            if math.hypot(spot.x-r.fix.x,spot.y-r.fix.y)*METRES>24:
+            if self.scene_distance(i)*METRES>24:
                 self.previewed.remove(i)
-        if not r.boxes or r.atlas.entry or self.hint or r.reward_active() or r.password:
+                self.helped.discard(i)
+        if not r.boxes or self.hint or r.reward_active() or (r.password and not r.under):
             return None
-        d,n = r.boxes[0][:2]
-        if n<=0 and n not in r.plan.rewards:
+        n = r.boxes[0][1]
+        d = self.scene_distance(n)
+        if n<=0 and n not in r.plan.rewards and not r.atlas.entry:
             return None
         limit = 18 if self.peek=='scene' and self.scene_id==n else 12
         return n if d*METRES<=limit else None
@@ -375,12 +425,64 @@ class Play:
                 self.approach = None
         return self.peek=='quest'
 
+    def update_area(self, now: float):
+        r = self.r
+        area = r.current_area() if self.hwnd and self.mode=='精简' and r.fix and r.fix.score>=.6 else ''
+        if self.area_note and (now>=self.area_until or area!=self.zone):
+            self.area_note = ''
+            r.last_drawn = None
+        if area!=self.arriving:
+            self.arriving,self.arrived_at = area,now
+        if not area or area==self.zone or now-self.arrived_at<1.5 or area not in r.areas:
+            return
+        previous,self.zone = self.zone,area
+        if not previous:
+            return
+        index = r.areas.index(area)
+        done = set(r.done)
+        counts = [s.category for n,s in r.plan.spots.items()
+                  if s.area==index and not s.underground and n not in done]
+        boxes = sum(counts.count(k) for k in CHESTS)
+        quests = counts.count('差事')+counts.count('轶闻')
+        self.area_note = (f'未确认  箱{boxes}  ' if r.pad.chests else '未确认  ')+f'任务{quests}'
+        self.area_until = now+3
+        r.last_drawn = None
+
+    def search_help(self, n: int, now: float):
+        r = self.r
+        if n in self.helped or self.peek or n not in self.previewed or r.fix.score<.6:
+            self.search = None
+            return
+        d = self.scene_distance(n)
+        if (not self.search or self.search[0]!=n or d<self.search[2]-4
+                or now-self.search[1]>45):
+            self.search = n,now,d,r.fix
+            return
+        _,start,_,origin = self.search
+        if now-start<12 or math.hypot(r.fix.x-origin.x,r.fix.y-origin.y)<6:
+            return
+        if r.tracker.chest or r.tracker.lock or r.observer.awaiting_reward():
+            return
+        self.helped.add(n)
+        self.search = None
+        self.help_target = n
+        self.peek,self.until = 'detail',now+7
+
     def preview_scene(self):
         n = self.nearby_scene()
+        if self.help_target and (n!=self.help_target or self.peek!='detail'):
+            if self.peek=='detail':
+                self.peek = None
+            self.help_target = None
         if self.peek=='scene' and self.scene_id!=n:
             self.peek = None
         if self.peek in ('map','detail') and n is not None:
             self.previewed.add(n)
+            self.helped.add(n)
+        if n is None:
+            self.search = None
+        elif n in self.previewed:
+            self.search_help(n,time.monotonic())
         if n is None or n in self.previewed:
             self.approach = None
             return

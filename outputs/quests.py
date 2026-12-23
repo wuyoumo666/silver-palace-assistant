@@ -2,12 +2,15 @@
 import json
 import math
 from pathlib import Path
-from locator import BASE, Fix
+from locator import BASE, LIBRARY, Fix
 
 KINDS = ('差事','轶闻','流言')
 PHASES = ('序章','第一幕 · 回归','第一幕 · 档案','第二幕 · 案发',
           '第二幕 · 警局','第二幕 · 验真','第四幕 · 车间')
 RAW = json.loads((BASE/'quests.json').read_text('utf8'))
+if BASE==LIBRARY:
+    from public_guides import supplement
+    supplement(RAW)
 QIDS = {key:-(10**13+int(key,36)) for key in RAW}
 QUESTS = {QIDS[key]:dict(data,id=key) for key,data in RAW.items()}
 
@@ -73,7 +76,8 @@ class Journal:
         temp.replace(self.path)
 
     def step(self,n:int) -> int:
-        return self.steps.get(QUESTS[n]['id'],0)
+        q = QUESTS[n]
+        return max(0,min(self.steps.get(q['id'],0),len(q.get('steps',()))-1))
 
     def missing(self,n:int,done:set[int]) -> list[str]:
         q = QUESTS[n]

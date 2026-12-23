@@ -1,8 +1,9 @@
 """悬浮栏、地图和设置共用的点击区域与操作（Cult UI 浅色/深色双主题）。"""
+import time
 from functools import partial
 from PIL import Image, ImageTk, ImageOps
 from atlas_data import INFO
-from observations import HAS_TEMPLATES
+from observations import HAS_VISION
 from explore import CHESTS, MATERIALS
 from navigation import distance
 from quests import QUESTS, KINDS
@@ -43,6 +44,8 @@ def _style_spec(p: dict, style: str):
 
 class Desk:
     WIDTH, BAR, OPEN = 384, 64, 326
+    PAGE_W, PAGE_H = 618, 588
+    PAGES = ('筛选', '显示', '手柄', '更多', '记录')
     TARGET_CARD = (16, 76, 352, 88)
     KEY = '#010203'
 
@@ -50,6 +53,8 @@ class Desk:
         self.r = r
         self.page = '首页'
         self.expanded = self.inspecting = False
+        self.issues: list[str] = []
+        self.warned: set[str] = set()
         self.record_previous = '更多'
         self.mode = '找宝箱'
         self.previous = ''
@@ -89,6 +94,8 @@ class Desk:
     def point(self, event=None):
         r = self.r
         box = self.hit(*r.motion.local(event.x, event.y)) if event else None
+        if r.motion.zoom:
+            return
         if self.hover == box:
             return
         r.cv.delete('over')
@@ -219,7 +226,7 @@ class Desk:
                 r.cv.create_image(r.p(x + 22), r.p(cy), image=glyph)
                 r.label(x + 39, cy, label, size, fg, 'w', is_bold)
         elif label:
-            r.label(x + w / 2, cy, label, size, fg, 'center', is_bold)
+            r.label(x + w / 2, cy, label, size, fg, 'center', is_bold, limit=w-10)
         if fn:
             self.area(x, y, w, h, fn, radius=radius)
 
@@ -286,6 +293,38 @@ class Desk:
         self.inspecting = True
         self.page = ''
 
+    def environment_tip(self, problem: str) -> None:
+        if problem in self.warned:
+            return
+        self.warned.add(problem)
+        self.issues.append(problem)
+        r = self.r
+        if problem=='OCR':
+            r.report('不可用：Windows 文字识别未就绪')
+            r.notice = '文字识别不可用 · 请安装简体中文 OCR'
+        else:
+            r.report('截屏异常：'+problem)
+            r.notice = '画面全黑 · 请用无边框全屏' if problem=='黑屏' else '曝光异常 · 请尝试关闭 Windows HDR'
+        r.reward_until = time.monotonic()+6
+        r.last_drawn = None
+
+    def issue_card(self) -> None:
+        r, p = self.r, self.r.pal
+        problem = self.issues[0]
+        if problem=='OCR':
+            title = '文字识别不可用'
+            first = '请安装简体中文 OCR 语言包，重启助手。'
+            second = '小地图定位、灵动岛指路、手动和手柄标记不受影响。'
+        else:
+            title = '连续截到黑屏' if problem=='黑屏' else '小地图曝光异常'
+            first = '请用无边框全屏，或关闭 Windows HDR。'
+            second = '回到游戏，露出左上角小地图，助手会自动重试。'
+        self.button(*self.TARGET_CARD, '', partial(self.issues.pop,0), 'on', radius=16)
+        r.label(31, 96, title, 14, p['text'], bold=True)
+        r.label(352, 96, '知道了', 12, p['accent'], 'e', True)
+        r.label(31, 121, first, 12, p['text'], limit=322)
+        r.label(31, 144, second, 12, p['text'], limit=322)
+
     def home(self):
         r = self.r
         p = r.pal
@@ -299,29 +338,25 @@ class Desk:
         r.assets.hold(emblem)
         r.cv.create_image(r.p(14), r.p(13), image=emblem, anchor='nw')
 
-        title = '寻宝雷达'
-        sub = '开启后自动定位'
-        dot_col = p['muted']
-        if r.live:
-            title, sub, dot_col = '等待游戏', '切回游戏自动定位', p['gold']
-            if r.fix:
-                title, sub, dot_col = '识别已暂停', '切回游戏继续', p['mint']
-            if r.status == '截取失败':
-                title, sub, dot_col = '定位失败', '请检查游戏窗口', p['warn_fg']
+        title, hint = '寻宝雷达', ''
         if r.play.target:
-            title, sub, dot_col = '快捷菜单', '识别已暂停', p['mint']
+            title = '识别已暂停'
             if r.reward_active() and r.notice.startswith('请'):
-                sub, dot_col = r.notice, p['gold']
-        r.label(61, 22, title, 14.5, p['text'], bold=True)
-        r.cv.create_oval(*map(r.p, (62, 40.5, 67, 45.5)), fill=dot_col, outline='')
-        r.label(72, 43, sub, 10.5, p['mint'] if (r.live and r.fix) else p['gold'] if r.live else p['dim'])
+                hint = r.notice
+        elif r.live:
+            title = '识别已暂停' if r.fix else '等待游戏'
+            if r.status == '截取失败':
+                title, hint = '定位失败', '请检查游戏窗口'
+        r.label(61, 22 if hint else 32, title, 14.5, p['text'], bold=True)
+        if hint:
+            r.label(61, 43, hint, 10.5, p['gold'], limit=82 if r.play.target else 96)
 
         if r.play.target:
             key = self.shortcut_hint('menu').replace(' ', '')
             if key and len(key) <= 11:
                 self.button(147, 10, 93, 44, '', r.play.resume, 'primary', radius=20)
                 r.label(193.5, 23, '返回游戏', 12.5, p['ink'], 'center', True)
-                r.label(193.5, 40, key, 10, p['ink'], 'center')
+                r.label(193.5, 40, key, 10, p['ink'], 'center', limit=84)
             else:
                 self.button(147, 10, 93, 44, '返回游戏', r.play.resume, 'primary', 13, radius=20)
             self.button(242, 13, 72, 38, '停止识别', self.stop, 'quiet', 12, radius=14)
@@ -336,7 +371,10 @@ class Desk:
         if not open_body:
             return
         self.divider(18, 66, 348)
-        self.target_card()
+        if self.issues:
+            self.issue_card()
+        else:
+            self.target_card()
         self.menu_links()
         if r.slide_job is not None:
             # 窗口负责裁剪整张背景，动画只移动底部两角和细边。
@@ -346,34 +384,33 @@ class Desk:
     def menu_links(self):
         r, p = self.r, self.r.pal
         entries = (
-            ('display', '悬浮窗显示与样式', '宝箱探查、区域名、指引样式与配色', self.display),
-            ('pad', '快捷键设置', '设置手柄、键盘和鼠标', self.controller),
-            ('gear', '更多设置', '路线、进度导入导出' if r.live else '离线地图、任务簿、进度', self.settings),
+            ('display', '悬浮窗显示与样式', self.display),
+            ('pad', '快捷键设置', self.controller),
+            ('gear', '更多设置', self.settings),
         )
-        for i, (icon, title, detail, fn) in enumerate(entries):
+        for i, (icon, title, fn) in enumerate(entries):
             x, y, width = (16, 174, 352) if i == 0 else (16 + (i - 1) * 181, 234, 171)
             self.button(x, y, width, 54, '', fn, radius=13)
-            glyph = r.assets.glyph(icon, r.p(16), p['icon_' + icon])
-            r.assets.hold(glyph)
-            r.cv.create_image(r.p(x + 20), r.p(y + 18), image=glyph)
-            r.label(x + 34, y + 18, title, 13, p['text'], bold=True)
-            r.label(x + width - 15, y + 17, '›', 16, p['dim'], 'center')
+            cy = y + 27
             if icon == 'pad' and r.live and not r.play.target:
                 menu_key = self.shortcut_hint('menu')
                 key = menu_key or self.shortcut_hint('map')
                 if key and len(key) <= 14:
+                    cy = y + 17
                     r.label(x + 13, y + 38, '菜单键' if menu_key else '地图键', 11, p['dim'])
-                    r.label(x + 158, y + 38, key, 11, p['text'], 'e', True)
-                    continue
-            r.label(x + 13, y + 38, detail, 11, p['dim'])
+                    r.label(x + 158, y + 38, key, 11, p['text'], 'e', True, limit=99)
+            glyph = r.assets.glyph(icon, r.p(18), p['icon_' + icon])
+            r.cv.create_image(r.p(x + 22), r.p(cy), image=r.assets.hold(glyph))
+            r.label(x + 40, cy, title, 13.5, p['text'], bold=True)
+            r.label(x + width - 17, cy - 1, '›', 16, p['dim'], 'center')
         if r.live:
             self.button(16, 290, 115, 30, '查看定位  ›', self.inspect, 'link', 12)
         else:
-            tip = f'已确认 {len(r.done)} 项'
+            tip = f'已确认 {len(r.done)}'
             if r.inferred:
-                tip += f'   ·   疑似已开 {len(r.inferred)} 项'
-            r.label(18, 305, tip, 11.5, p['dim'])
-        self.button(235, 290, 133, 30, '查记录、撤销误记  ›', partial(self.records, '自动'), 'link', 12)
+                tip += f'  ·  疑似 {len(r.inferred)}'
+            r.label(18, 305, tip, 11.5, p['dim'], limit=215)
+        self.button(257, 290, 111, 30, '记录与恢复  ›', partial(self.records, '自动'), 'link', 12)
 
     def shortcut_hint(self, action: str) -> str:
         pad = self.r.pad
@@ -402,8 +439,8 @@ class Desk:
             if len(active) > len(names):
                 title += f'等 {len(active)} 类'
         self.button(*self.TARGET_CARD, '', self.filters, 'on', radius=16)
-        r.label(31, 100, '当前指引目标', 14, p['accent'], bold=True)
-        r.label(31, 134, title, 17, p['text'], bold=True)
+        r.label(31, 100, '当前目标', 14, p['accent'], bold=True)
+        r.label(31, 134, title, 17, p['text'], bold=True, limit=208)
         self.button(247, 96, 107, 46, '筛选目标', None, 'primary', 15, radius=23)
 
     def start(self, mode):
@@ -523,7 +560,6 @@ class Desk:
                 p['text'] if self.draft else p['dim'], bold=True)
         self.button(402, 519, 192, 46, '应用筛选', self.apply if self.draft else None,
                     'primary' if self.draft else 'off', 14, radius=23)
-        self.frame_chrome(618, 588)
 
     def stop(self):
         self.r.pad.record(None)
@@ -541,8 +577,8 @@ class Desk:
         r = self.r
         p = r.pal
         val = getattr(owner, attr)
-        r.label(x, y - 8, title, 12.5, p['text'], bold=True)
-        r.label(x, y + 9, detail, 10.5, p['dim'])
+        r.label(x, y - 9, title, 12.5, p['text'], bold=True)
+        r.label(x, y + 10, detail, 10.5, p['dim'])
         self.tile(381, y - 17, 191, 34, p['slot'], 17)
         self.button(384, y - 14, 90, 28, no, partial(setattr, owner, attr, False),
                     'on' if not val else 'quiet', 11.5, radius=14)
@@ -563,10 +599,10 @@ class Desk:
         r.rect(43, 161, 529, 1, p['edge'])
         self.preference(43, 184, '优先找珍藏宝箱', '附近有珍藏时，可能先去较远的那只', r.plan, 'prefer')
         r.rect(43, 207, 529, 1, p['edge'])
-        if HAS_TEMPLATES or r.inferred:
+        if HAS_VISION or r.inferred:
             self.preference(43, 230, f'隐藏疑似已开（{len(r.inferred)}）', '只隐藏，不算作已收', r, 'filtering')
         else:
-            r.label(43, 230, '按开箱提示和奖励文字记录，不根据图标消失推测。', 11.5, p['dim'])
+            r.label(43, 230, '按奖励和交互文字记录，不根据图标消失推测。', 11.5, p['dim'])
         if r.inferred:
             n = r.inferred[-1]
             self.button(221, 216, 139, 28, '找回 ' + INFO.get(n, {}).get('id', str(n)),
@@ -598,7 +634,6 @@ class Desk:
         r.label(69, 495, '实时模式会读取游戏画面，存在封号风险。', 12, p['text'], bold=True)
         r.label(69, 519, '默认关闭。手动地图与任务攻略可离线独立使用。', 10.5, p['dim'])
         self.button(443, 487, 126, 40, '停止识别' if r.live else '开启识别…', self.toggle_live, 'warn', 12.5, radius=20)
-        self.frame_chrome(618, 588)
 
     def controller(self):
         self.pad_previous, self.page = self.page, '手柄'
@@ -669,7 +704,6 @@ class Desk:
         for i, (key, title) in enumerate((('dark', '柔雾深色'), ('light', '纯净浅色'))):
             self.button(350 + 110 * i, 489, 109, 36, title, partial(r.set_theme, key),
                         'on' if p['mode'] == key else 'quiet', 12.5, radius=18)
-        self.frame_chrome(618, 588)
 
     def controls_page(self):
         r, p, pad = self.r, self.r.pal, self.r.pad
@@ -681,7 +715,6 @@ class Desk:
                         'on' if tab == self.input_tab else 'quiet', 12, radius=16, tab=True)
         if not controller:
             self.keyboard_page()
-            self.frame_chrome(618, 588)
             return
         linked = pad.mask is not None
         r.cv.create_oval(*map(r.p, (191, 96.5, 196, 101.5)), fill=p['mint'] if linked else p['gold'], outline='')
@@ -690,13 +723,13 @@ class Desk:
         self.button(483, 83, 111, 32, '停用手柄快捷键' if pad.enabled else '启用手柄快捷键',
                     partial(self.pad_option, 'enabled', not pad.enabled), 'on' if pad.enabled else '', 12, radius=16)
         tips = ('看附近路线，7 秒后收起', '看实景或步骤，15 秒后收起', '跳过，不记为已收', '灵动岛 / 箭头 / 隐藏',
-                '长按 1 秒记为已收', '长按 1 秒让目标重新显示', '打开菜单，再按回游戏')
+                '长按 1 秒记为已收', '长按 1 秒让目标重新显示', '15 秒内长按 1 秒补记', '打开菜单，再按回游戏')
         for i, (k, title) in enumerate(ACTIONS.items()):
-            y = 128 + i * 52
+            y = 128 + i * 45
             if i % 2 == 0:
-                self.tile(24, y, 570, 48, p['panel'], 13)
+                self.tile(24, y, 570, 44, p['panel'], 13)
             r.label(39, y + 24, title, 12, p['text'], bold=True)
-            r.label(155, y + 24, tips[i], 10.5, p['gold'] if i >= 4 else p['dim'])
+            r.label(146, y + 24, tips[i], 10.5, p['gold'] if i >= 4 else p['dim'], limit=166)
             editing = pad.edit == k
             label = '松开保存' if pad.peak else '按下新组合…'
             binding = describe(pad.keys[k]) if pad.keys[k] else '点击绑定'
@@ -712,7 +745,6 @@ class Desk:
         self.tile(24, 496, 570, 39, p['panel'], 13, outline=p['border_hi'])
         r.label(309, 515.5, hint if pad.mask else pad.message or hint, 12, p['text'], 'center', True)
         r.label(309, 558, '键鼠与手柄可同时用。游戏也会响应手柄，请避开常用组合。', 10.5, p['dim'], 'center')
-        self.frame_chrome(618, 588)
 
     def switch_input(self, tab: str):
         self.r.pad.record(None)
@@ -728,12 +760,12 @@ class Desk:
         r.label(230, 138, '键盘', 10.5, p['muted'], 'center')
         r.label(458, 138, '鼠标', 10.5, p['muted'], 'center')
         for i, (action, title) in enumerate(ACTIONS.items()):
-            y = 154 + i * 49
+            y = 154 + i * 43
             if i % 2 == 0:
-                self.tile(24, y, 570, 46, p['panel'], 13)
-            if action in ('mark', 'undo'):
-                title = title[:2] + ' · 长按 1 秒'
-            r.label(37, y + 23, title, 12, p['text'], bold=True)
+                self.tile(24, y, 570, 43, p['panel'], 13)
+            if action in ('mark', 'undo', 'recover'):
+                title = '补记刚才 · 1 秒' if action=='recover' else title[:2] + ' · 长按 1 秒'
+            r.label(37, y + 23, title, 12, p['text'], bold=True, limit=107)
             for j, (kind, table) in enumerate(pad.bindings.items()):
                 x = 149 + j * 226
                 editing = pad.listening == (kind, action)
@@ -744,7 +776,7 @@ class Desk:
                 if editing or table[action]:
                     self.button(x + 163, y + 5, 53, 36, '取消' if editing else '解除',
                                 fn if editing else partial(pad.bind_key, kind, action, 0), 'quiet', 11, radius=9)
-        hint = '键盘可用字母、数字或功能键，鼠标可用中键、前进键或后退键'
+        hint = '补记刚才宝箱：15 秒内长按 1 秒，仅确认刚才的箱子。'
         if pad.listening:
             hint = '按下' + pad.listening[0] + '新键，可搭配 Ctrl / Alt / Shift，Esc 取消'
         self.tile(24, 508, 570, 35, p['panel'], 12, outline=p['border_hi'])
@@ -763,13 +795,17 @@ class Desk:
         p = r.pal
         self.heading('记录与恢复', self.back)
         prior = {row[0] for row in r.history}
-        auto = r.history[::-1] + [[n, '旧版推测', ''] for n in reversed(r.inferred) if n not in prior]
-        other = [[n, '手动、导入或旧版', ''] for n in reversed(r.done) if n not in prior]
+        manual = {row[0]:row for row in r.history if row[1]=='快捷补记'}
+        auto = [row for row in reversed(r.history) if row[0] not in manual]
+        auto += [[n, '旧版推测', ''] for n in reversed(r.inferred) if n not in prior]
+        other = [manual.get(n,[n,'手动、导入或旧版','']) for n in reversed(r.done) if n not in prior or n in manual]
         self.tile(22, 73, 252, 40, p['slot'], 20, tags='track')
         for i, (kind, title, group) in enumerate((('自动', '识别与推测', auto), ('其他', '手动与导入', other))):
             self.button(25 + 128 * i, 76, 118, 34, f'{title}  {len(group)}', partial(self.records, kind),
                         'on' if self.record_kind == kind else 'quiet', 12, radius=17, tab=True)
-        r.label(591, 93, '点「找回」让目标重新显示，不影响游戏进度', 11, p['dim'], 'e')
+        summary = r.diagnostics.summary() if self.record_kind=='自动' else ''
+        r.label(591, 93, summary or '点「找回」让目标重新显示，不影响游戏进度',
+                11, p['dim'], 'e',limit=296)
         rows = auto if self.record_kind == '自动' else other
         pages = max(1, (len(rows) + 6) // 7)
         page = self.record_page = min(self.record_page, pages - 1)
@@ -787,14 +823,14 @@ class Desk:
             name = r.areas[spot.area] + ' · ' + spot.name[:18] if spot else '历史点位'
             r.label(39, y + 17, name, 13, p['text'], bold=True)
             state = '疑似' if is_inf else '已记'
-            r.label(39, y + 37, f'{ident}    {state} · {why}    {stamp}', 11, p['gold'] if is_inf else p['dim'])
+            r.label(39, y + 37, f'{ident}    {state} · {why}    {stamp}', 11, p['gold'] if is_inf else p['dim'],
+                    limit=450)
             self.button(496, y + 8, 82, 36, '找回', partial(r.restore, n), 'link', 12.5, radius=10)
         self.button(25, 533, 94, 34, '‹ 上一页', partial(setattr, self, 'record_page', page - 1) if page else None,
                     '' if page else 'off', 12, radius=17)
         r.label(309, 550, f'{page + 1} / {pages}', 12, p['dim'], 'center')
         self.button(497, 533, 95, 34, '下一页 ›', partial(setattr, self, 'record_page', page + 1) if page + 1 < pages else None,
                     '' if page + 1 < pages else 'off', 12, radius=17)
-        self.frame_chrome(618, 588)
 
     def city(self, x, y, w, h):
         r = self.r
@@ -1035,6 +1071,7 @@ class Desk:
         elif self.page:
             {'筛选': self.options, '更多': self.more, '记录': self.draw_records,
              '手柄': self.controls_page, '显示': self.display_page}[self.page]()
+            self.frame_chrome(self.PAGE_W, self.PAGE_H)
         elif not self.r.live and not self.r.fix and not self.r.book.tab:
             self.locate()
         else:

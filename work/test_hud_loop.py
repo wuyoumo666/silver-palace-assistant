@@ -59,7 +59,10 @@ try:
     r.manual(None)
     proc.wait(timeout=3)
     assert not r.reader and not r.live
-    assert set(f.name for f in g['SAVE'].parent.iterdir())=={'progress.json','auto_records.json'}
+    assert set(f.name for f in g['SAVE'].parent.iterdir())=={'progress.json','auto_records.json','recognition.log'}
+    log = r.diagnostics.path.read_text('utf8')
+    assert 'ER0801' in log and 'PG1003' in log and '已记' in log
+    assert '开箱快乐' not in log and '故障电网' not in log and '声望' not in log
     print('PASS radar guide after 2 OCR frames, clean shutdown, no images logged')
     r.ui.chests()
     r.live=True

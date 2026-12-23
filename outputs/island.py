@@ -2,10 +2,9 @@
 from functools import lru_cache
 import math
 from PIL import Image, ImageDraw, ImageFont, ImageOps
-from atlas_data import INFO, FLOORS, ENTRIES, offset
+from atlas_data import INFO, FLOORS, ENTRIES, offset, relative, picture_path
 from atlas_panel import GUIDES
 from gamepad import describe, key_name
-from locator import BASE
 from navigation import distance
 from roads import length_of
 from quests import QUESTS, zones
@@ -32,11 +31,10 @@ def font(px: int, bold: bool):
 
 @lru_cache(maxsize=2)
 def photo(key: str, width: int, height: int):
-    for folder in ('atlas', 'puzzles'):
-        path = BASE / folder / (key + '.webp')
-        if path.exists():
-            with Image.open(path) as im:
-                return ImageOps.contain(im.convert('RGB'), (width, height), Image.Resampling.LANCZOS)
+    path = picture_path(key)
+    if path.exists():
+        with Image.open(path) as im:
+            return ImageOps.contain(im.convert('RGB'), (width, height), Image.Resampling.LANCZOS)
 
 
 @lru_cache(maxsize=48)
@@ -230,7 +228,10 @@ class Island:
             if step is None:
                 step = r.book.log.step(n)
         else:
-            pic = photo(key, p(316), p(168)) if key else None
+            try:
+                pic = photo(key, p(316), p(168)) if key else None
+            except OSError:
+                pic = None
             if pic:
                 framed = round_image(pic, p(13), border=(255, 255, 255, 34))
                 im.alpha_composite(framed, ((im.width - framed.width) // 2, p(25)))
@@ -242,7 +243,9 @@ class Island:
             if other and other not in r.done:
                 s = r.plan.spots[other]
             if s.name not in GUIDES:
-                tip = info.get('hint') or s.tip or f'目标坐标    {int(s.x * 2)}, {int(s.y * 2)}'
+                level = relative(r.atlas.reference,n)
+                clue = f'比参照点{level}' if level and level!='大致同高' else ''
+                tip = info.get('hint') or s.tip or clue or f'目标坐标    {int(s.x * 2)}, {int(s.y * 2)}'
                 self.label(d, 17, y, '开箱密码    ' + s.code if s.code else tip, 13.5, AMBER_HI, True, limit=310)
                 return y + 22
             self.label(d, 17, y, s.name, 13.5, TEXT, True)
@@ -299,7 +302,7 @@ class Island:
     def scene(self, r) -> Image.Image | None:
         p = self.p
         n = r.boxes[0][1]
-        key = INFO.get(n, {}).get('id')
+        key = r.atlas.entry or INFO.get(n, {}).get('id')
         if not key:
             return None
         try:
@@ -314,8 +317,15 @@ class Island:
         d = ImageDraw.Draw(im)
         y = framed.height / self.scale + 16
         area = r.areas[r.plan.spots[n].area]
-        self.label(d, 17, y, area + '  ·  ' + key, 11.5, TEXT, True)
-        self.label(d, 311, y, '机关实景' if n < 0 else '宝箱实景', 11.5, DIM, anchor='rm')
+        caption = '机关实景' if n < 0 else '宝箱实景'
+        if r.atlas.entry:
+            caption = '入口 · '+FLOORS[INFO[n]['floor']]['label']
+        elif n>0:
+            level = relative(r.atlas.reference,n)
+            if level and level!='大致同高':
+                caption = '比参照点'+level
+        self.label(d, 17, y, area + '  ·  ' + key, 11.5, TEXT, True, limit=144)
+        self.label(d, 311, y, caption, 11.5, DIM, anchor='rm', limit=146)
         return im
 
     def quest_body(self, r) -> Image.Image:
