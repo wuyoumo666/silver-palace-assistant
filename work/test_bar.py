@@ -119,7 +119,11 @@ def replay(r,g):
         click(r,314,30)
         r.root.after_cancel(r.tick_job)
         settle(r)
+        assert 'F8' in labels(r)
+        r.pad.desktop = False
+        r.render()
         assert 'LB + RB' in labels(r)
+        r.pad.desktop = True
         assert '查看定位  ›' in labels(r)
         click(r,74,305)
         assert r.ui.inspecting and '已暂停' in labels(r)

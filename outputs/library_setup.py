@@ -2,14 +2,63 @@
 from pathlib import Path
 from queue import SimpleQueue
 from threading import Event, Thread
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
+import time
 import tkinter as tk
 from tkinter import filedialog
 import webbrowser
+import win32api as api
+import win32con as wc
+import win32gui as gui
 
-from library_import import AUTHOR, install
-from observations import HAS_VISION
-from theme import BG, TEXT, GOLD, DIM, TILE, INK, WARN_FG
+from library_import import AUTHOR, install, Pack, MB
+from ui_font import FAMILY
+from gamepad import START_HINT
+from theme import BG, TEXT, GOLD, DIM, TILE, INK, WARN_FG, GOLD_BG
+
+ZIP_PATH = '/archive/refs/heads/main.zip'
+
+
+def downloads_dir() -> Path:
+    # 系统下载文件夹可能移到其他盘或 OneDrive。
+    import ctypes as ct
+    from uuid import UUID
+    folder = ct.c_wchar_p()
+    key = UUID('374DE290-123F-4565-9164-39C4925E467B').bytes_le
+    if ct.windll.shell32.SHGetKnownFolderPath(key,0,None,ct.byref(folder))==0:
+        try:
+            return Path(folder.value)
+        finally:
+            ct.windll.ole32.CoTaskMemFree(folder)
+    return Path.home()/'Downloads'
+
+
+def recent_map(folder: Path) -> Path | None:
+    cutoff = time.time()-7*86400
+    choices = []
+    for path in folder.glob('gucia-library-map*.zip'):
+        try:
+            st = path.stat()
+            if st.st_mtime>=cutoff and 0<st.st_size<=512*MB and path.is_file() and not path.is_symlink():
+                choices.append((st.st_mtime,path))
+        except OSError:
+            continue
+    for _,path in sorted(choices,reverse=True):
+        try:
+            with ZipFile(path) as zipfile:
+                pack = Pack(path,zipfile)
+                required = ('data.js','indoor-data.js','i18n-data.js','surface-routes.js','assets/map.webp')
+                if not all(zipfile.getinfo(pack.prefix+n).file_size>0 for n in required):
+                    continue
+                markers = pack.data('data','const markersData')
+                scenes = pack.data('indoor-data','window.INDOOR')['scenes']
+                images = [m['image'] for m in markers if m.get('image')]
+                images.extend(p['img'] for scene in scenes for p in scene['floors']+scene['entries'])
+                if markers and scenes and all(zipfile.getinfo(pack.prefix+n.removeprefix('./')).file_size for n in images):
+                    return path
+        except (OSError,ValueError,BadZipFile,KeyError,AttributeError,TypeError,RuntimeError,EOFError):
+            continue
+    return None
 
 
 class Cancelled(Exception):
@@ -17,9 +66,12 @@ class Cancelled(Exception):
 
 
 class Setup:
-    def __init__(self, root: tk.Tk, destination: Path):
+    def __init__(self, root: tk.Tk | tk.Toplevel, destination: Path, auto_scan: bool = True, before_import=None):
+        self.before_import = before_import
+        self.updating = isinstance(root,tk.Toplevel)
         self.root, self.dest = root, destination
-        self.running = self.success = False
+        self.running = self.success = self.searching = False
+        self.candidate = None
         self.queue = SimpleQueue()
         self.cancel = Event()
         root.title('寻宝雷达  ·  地图资源')
@@ -27,34 +79,109 @@ class Setup:
         root.resizable(False, False)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.bind('<Escape>', lambda _: self.close())
-        self.label('白银之城 · 导入地图', TEXT, 18, True).pack_configure(pady=(0, 14))
+        title = '更新地图包' if self.updating else '导入地图'
+        self.label('白银之城 · '+title, TEXT, 18, True).pack_configure(pady=(0, 10))
         self.label('Gucia Library  ·  五号 / Hyperlayer', GOLD, 12, True)
-        self.label('五号制作的免费全收集地图，可以对照实景找宝箱、跟着萤火虫走路线，', TEXT, 10)
-        self.label('还能按街区查看漏掉的收集项。喜欢这张地图，欢迎给原项目点个 Star！', TEXT, 10)
-        self.online = self.button('前往 Gucia Library 作者仓库下载地图包 ↗', self.open_author, True)
-        self.online.pack(fill='x', pady=(18, 8))
-        self.label('在作者仓库点 Code → Download ZIP，下载完成后回到这里导入。', TEXT, 10).pack_configure(pady=(0, 12))
-        row = tk.Frame(root, bg=BG)
+        self.label('免费全收集地图，支持实景对照、萤火虫引路和分区查漏。', TEXT, 10)
+        self.online = self.button('1    直接下载 Gucia Library 地图 ZIP  ↗',
+                                  lambda: self.open_author(ZIP_PATH), True)
+        self.online.pack(fill='x', pady=(16, 5))
+        self.label('浏览器会从作者的 GitHub 下载。有地图包可直接进行第 2 步。', DIM, 10)
+        self.drop = self.button('2    把地图 ZIP 拖到这里  ·  推荐\n无需解压，松开即导入', self.choose_zip)
+        self.drop.configure(font=(FAMILY,12,'bold'),pady=18,fg=GOLD,bg=GOLD_BG,
+                            highlightbackground=GOLD,highlightthickness=1)
+        self.drop.pack(fill='x',pady=(14,10))
+        self.quick = self.button('',lambda: self.start(self.candidate),True)
+        self.row = row = tk.Frame(root, bg=BG)
         row.pack(fill='x')
         self.zip = self.button('选择本地 ZIP', self.choose_zip, parent=row)
         self.folder = self.button('选择已解压文件夹', self.choose_folder, parent=row)
         self.zip.pack(side='left', fill='x', expand=True, padx=(0, 4))
         self.folder.pack(side='right', fill='x', expand=True, padx=(4, 0))
-        hint = '实时读屏默认关闭。' if HAS_VISION else '自动记开箱需要 Windows 简体中文文字识别。'
-        self.status = self.label('导入后可离线使用，更新地图保留进度。' + hint, DIM, 10)
+        self.status = self.label('更新保留进度，导入后助手将重开。' if self.updating else '也可直接拖入已解压的地图文件夹。', DIM, 10)
+        if not (destination.parent/'library-user'/'controls.json').exists():
+            self.label(START_HINT, GOLD, 10, True)
         self.status.pack_configure(pady=(18, 8))
-        self.status.configure(wraplength=self.online.winfo_reqwidth()+135)
+        self.status.configure(wraplength=self.drop.winfo_reqwidth()+120)
         bottom = tk.Frame(root, bg=BG)
         bottom.pack(fill='x')
-        link = self.button('查看原作者的素材说明 ↗', lambda: self.open_author('#数据素材与第三方组件'), parent=bottom)
-        link.configure(bg=BG, fg=GOLD, padx=0)
-        link.pack(side='left')
-        self.exit = self.button('退出', self.close, parent=bottom)
+        for text,section in [('作者主页 ↗',''),('素材说明 ↗','#数据素材与第三方组件')]:
+            link = self.button(text,lambda s=section:self.open_author(s),parent=bottom)
+            link.configure(bg=BG,fg=GOLD,padx=0)
+            link.pack(side='left',padx=(0,16))
+        self.close_text = '返回' if self.updating else '退出'
+        self.exit = self.button(self.close_text, self.close, parent=bottom)
         self.exit.pack(side='right')
+        root.update_idletasks()
+        try:
+            self.enable_drop()
+        except gui.error:
+            self.drop.configure(text='2    点击选择地图 ZIP')
+            self.status.configure(text='当前窗口无法接收拖放，请点击选择地图包。',fg=WARN_FG)
+        if auto_scan:
+            root.bind('<FocusIn>',self.scan)
+            root.after_idle(self.scan)
+
+    def enable_drop(self):
+        # 接收顶层窗口的文件投放，子控件上的投放也由同一窗口处理。
+        hwnd = gui.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+
+        def window_proc(handle, msg, wp, lp):
+            if msg==wc.WM_DROPFILES:
+                try:
+                    name = api.DragQueryFile(wp,0) if api.DragQueryFile(wp,-1)==1 else None
+                finally:
+                    api.DragFinish(wp)
+                if not self.running and not self.success:
+                    self.root.after_idle(self.dropped,name)
+                return 0
+            return gui.CallWindowProc(previous,handle,msg,wp,lp)
+
+        previous = gui.SetWindowLong(hwnd,wc.GWL_WNDPROC,window_proc)
+        gui.DragAcceptFiles(hwnd,True)
+
+    def dropped(self, name: str | None):
+        if self.running or self.success:
+            return
+        if not name:
+            self.status.configure(text='一次请只拖入一个地图 ZIP 或文件夹。',fg=WARN_FG)
+            return
+        path = Path(name)
+        if not path.is_dir() and (path.suffix.lower()!='.zip' or not path.is_file()):
+            self.status.configure(text='请等下载完成，拖入地图 ZIP 或已解压的地图文件夹。',fg=WARN_FG)
+            return
+        self.start(path)
+
+    def scan(self, event=None):
+        if self.running or self.success or self.searching or (event and event.widget!=self.root):
+            return
+        self.searching = True
+        result = SimpleQueue()
+        def find():
+            try:
+                candidate = recent_map(downloads_dir())
+            except Exception:
+                candidate = None
+            result.put(candidate)
+        def finish():
+            if result.empty():
+                self.root.after(100,finish)
+                return
+            self.searching = False
+            self.candidate = result.get()
+            if self.running or self.success:
+                return
+            if self.candidate:
+                self.quick.configure(text='检测到刚下载的地图包，点击导入\n'+self.candidate.name[:55])
+                self.quick.pack(before=self.row,fill='x',pady=(0,8))
+            else:
+                self.quick.pack_forget()
+        Thread(target=find,daemon=True).start()
+        self.root.after(80,finish)
 
     def label(self, text, color, size, bold=False):
         widget = tk.Label(self.root, text=text, fg=color, bg=BG, justify='left',
-                          font=('Microsoft YaHei UI', size, 'bold' if bold else 'normal'))
+                          font=(FAMILY, size, 'bold' if bold else 'normal'))
         widget.pack(anchor='w')
         return widget
 
@@ -62,15 +189,25 @@ class Setup:
         return tk.Button(parent or self.root, text=title, command=action, cursor='hand2',
                          bg=GOLD if primary else TILE, fg=INK if primary else TEXT,
                          activebackground=TEXT, activeforeground=INK, relief='flat', bd=0,
-                         padx=14, pady=9, font=('Microsoft YaHei UI', 10, 'bold' if primary else 'normal'))
+                         padx=14, pady=9, font=(FAMILY, 10, 'bold' if primary else 'normal'))
 
     def open_author(self, section: str = ''):
         try:
             if webbrowser.open(AUTHOR + section):
+                if section==ZIP_PATH:
+                    self.status.configure(text='下载完成后，把地图 ZIP 拖进窗口。若未开始下载，可从作者主页手动下载。',fg=GOLD)
                 return
         except (OSError, webbrowser.Error):
             pass
-        self.status.configure(text='请用浏览器打开 ' + AUTHOR, fg=WARN_FG)
+        address = AUTHOR + section
+        self.status.configure(text='浏览器未打开，请手动访问 '+address, fg=WARN_FG)
+        if section==ZIP_PATH:
+            self.online.configure(text='复制地图下载链接',command=self.copy_download)
+
+    def copy_download(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(AUTHOR+ZIP_PATH)
+        self.status.configure(text='链接已复制，请粘贴到浏览器地址栏下载。',fg=GOLD)
 
     def choose_zip(self):
         name = filedialog.askopenfilename(parent=self.root, title='选择 Gucia Library 完整地图包',
@@ -84,7 +221,9 @@ class Setup:
             self.start(Path(name))
 
     def close(self):
-        if self.running:
+        if self.success:
+            self.root.destroy()
+        elif self.running:
             self.cancel.set()
             self.exit.configure(state='disabled')
             self.status.configure(text='正在取消，请稍候…')
@@ -92,10 +231,14 @@ class Setup:
             self.root.destroy()
 
     def start(self, source: Path):
-        if self.running:
+        if self.running or self.success or not source:
             return
+        if self.before_import:
+            self.before_import()
+            self.before_import = None
+        self.quick.pack_forget()
         self.running = True
-        for button in (self.online, self.zip, self.folder):
+        for button in (self.online, self.drop, self.zip, self.folder):
             button.configure(state='disabled')
         self.exit.configure(text='取消')
         self.status.configure(text='正在准备…', fg=GOLD)
@@ -123,7 +266,7 @@ class Setup:
 
     def poll(self):
         if not self.queue.empty():
-            # 导入很快时，一次刷新只显示最新进度。
+            # 一次刷新只显示最新进度。
             action, text = self.queue.get()
             while action == 'status' and not self.queue.empty():
                 action, text = self.queue.get()
@@ -143,17 +286,21 @@ class Setup:
             else:
                 self.cancel.clear()
                 self.status.configure(text=text, fg=WARN_FG)
-                self.exit.configure(text='退出', state='normal')
-                for button in (self.online, self.zip, self.folder):
+                self.exit.configure(text=self.close_text, state='normal')
+                for button in (self.online, self.drop, self.zip, self.folder):
                     button.configure(state='normal')
             return
         self.root.after(80, self.poll)
 
 
-def prepare(destination: Path, source: Path | None) -> bool:
-    root = tk.Tk()
-    ui = Setup(root, destination)
+def prepare(destination: Path, source: Path | None, parent=None, before_import=None) -> bool:
+    root = tk.Toplevel(parent) if parent else tk.Tk()
+    ui = Setup(root, destination,auto_scan=source is None,before_import=before_import)
     if source:
         root.after(50, ui.start, source)
-    root.mainloop()
+    if parent:
+        root.grab_set()
+        parent.wait_window(root)
+    else:
+        root.mainloop()
     return ui.success

@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 from preview_ui import create
 from test_task_reader import sample
 from task_reader import Reader
-from task_tracker import Tracker, CHEST_ACTION, clean
+from task_tracker import Tracker, CHEST_ACTION, clean, chest_loot, STANDARD
 from atlas_data import BY_ID
 from locator import Fix
 from quests import QIDS
@@ -26,6 +26,15 @@ def frame(button='',banner='',loot=()):
 def rules(spots):
     prompt = frame('F 开启宝筘')
     paid = frame(loot=LOOT)
+    assert not chest_loot(['金司','盗司','反应金晶体','金币×1000','盗贼×2000'])
+    assert chest_loot(['金司×1000','盗司×2000']) is None
+    for label in ('金司','盗司'):
+        rows = ['反应金晶体 ×10',label+' ×2,000','声望 ×20']
+        assert chest_loot(rows)==STANDARD
+        tracker = Tracker(spots)
+        assert not tracker.feed(prompt,POSE,False,1,set())
+        assert tracker.feed(frame(loot=rows),POSE,False,2,set())[0]==BOX
+        assert not tracker.feed(frame(loot=rows),POSE,False,3,{BOX})
     for pose in [None,replace(POSE,score=.49),replace(POSE,x=1383)]:
         t = Tracker(spots)
         assert not t.feed(prompt,pose,False,1,set())
@@ -122,7 +131,7 @@ def stationary(r,g):
 
 def windows_ocr(r):
     r.save([])
-    rd = Reader()
+    rd = Reader('Windows')
     try:
         limit = time.monotonic()+10
         while rd.busy:

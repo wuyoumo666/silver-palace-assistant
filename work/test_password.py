@@ -60,7 +60,7 @@ def controller(r,g):
     r.manual(pos)
     r.render()
     assert r.password=='0322' and r.boxes[0][1]==box
-    reader=Reader()
+    reader=Reader('Windows')
     try:
         limit=time.monotonic()+9
         while reader.busy:

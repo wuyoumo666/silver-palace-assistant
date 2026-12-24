@@ -1,5 +1,6 @@
 """用系统字体和基本图形在内存生成匹配参考，无需用户截图。"""
 import os
+from ui_font import FALLBACK
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -15,7 +16,7 @@ def glyph(text: str, name: str, size: tuple[int,int]) -> Image.Image:
 
 
 def button() -> Image.Image | None:
-    for name in ('simsun.ttc','simhei.ttf','msyh.ttc'):
+    for name in ('simsun.ttc','simhei.ttf','msyh.ttc',str(FALLBACK)):
         try:
             im = Image.new('L',(72,22))
             im.paste(glyph('开启宝箱',name,(67,16)),(3,3))

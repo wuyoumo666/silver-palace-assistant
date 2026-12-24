@@ -137,6 +137,7 @@ def background():
         assert not r.live and not r.reader and not r.guide.surface
         r.live = True
         with patch.dict(g,capture=lambda:None,task_regions=lambda *_:None):
+            r.pad.ocr = 'Windows'
             r.read_tasks(42)
             first = r.reader
             deadline = time.monotonic()+10

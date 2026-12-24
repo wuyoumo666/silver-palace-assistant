@@ -7,11 +7,12 @@ import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
 ROOT = Path(__file__).resolve().parent
-# 单文件版每次启动都会解压到临时目录，地图和进度必须另存。
+# 免安装版更换程序目录后仍沿用同一份地图和进度。
 FROZEN = getattr(sys, 'frozen', False)
 DATA_DIR = Path(os.environ['LOCALAPPDATA']) / 'SilverPalaceAssistant' if FROZEN else ROOT
 LIBRARY = DATA_DIR / 'library-map'
-BASE = ROOT if not FROZEN and (ROOT/'chests.json').is_file() and '--import-library' not in sys.argv else LIBRARY
+USE_LOCAL = not FROZEN and (ROOT/'chests.json').is_file() and not {'--import-library','--library'}.intersection(sys.argv)
+BASE = ROOT if USE_LOCAL else LIBRARY
 RADIUS = 54
 DEG = np.deg2rad(np.arange(360))[:, None]
 RAD = np.arange(67, 94)

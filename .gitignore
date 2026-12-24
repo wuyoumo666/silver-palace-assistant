@@ -16,6 +16,7 @@
 
 /work/*
 !/work/preview_ui.py
+!/work/benchmark_ocr.py
 !/work/test_*.py
 
 .env*

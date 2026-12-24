@@ -15,6 +15,9 @@ ACTIONS = {'map':'小地图', 'detail':'查看攻略', 'skip':'换一个目标',
 MODES = ('精简','仅箭头','完整面板')
 DEFAULT = {key:0x300 | BUTTONS[btn] for key,btn in zip(ACTIONS,('X','↑','Y','↓','A','B'))}
 DEFAULT['recover'] = DEFAULT['menu'] = 0
+KEYBOARD = dict(map=118, menu=119, mark=120, undo=0x200|120, detail=121, skip=122,
+                view=0x100|ord('H'), recover=0)
+START_HINT = 'F8 菜单 · F7 地图 · 长按 F9 标记已收'
 HOLD = 1.0
 MOUSE = {4:'中键',5:'侧键后退',6:'侧键前进'}
 KEYS = {**{i:chr(i) for i in (*range(48,58),*range(65,91))},
@@ -80,6 +83,7 @@ class Controls:
         self.keys = DEFAULT.copy()
         self.bindings = {kind:dict.fromkeys(ACTIONS,0) for kind in ('键盘','鼠标')}
         self.desktop = True
+        self.ocr = 'ONNX'
         self.chests = self.region = True
         self.theme = 'dark'
         self.position: tuple[float,float] | str | None = None
@@ -89,6 +93,8 @@ class Controls:
         self.reset()
         if path.exists():
             self.load()
+        else:
+            self.bindings['键盘'].update(KEYBOARD)
 
     def load(self):
         try:
@@ -99,6 +105,8 @@ class Controls:
             if (keys.keys()==ACTIONS.keys() and
                     all(m==0 or valid(m) for m in keys.values())):
                 self.keys = keys
+            if data.get('ocr')=='Windows':
+                self.ocr = 'Windows'
             self.desktop = data.get('desktop') is not False
             self.chests = data.get('chests') is not False
             self.region = data.get('region') is not False
@@ -109,6 +117,8 @@ class Controls:
                 self.position = pos
             elif isinstance(pos,list) and len(pos)==2 and all(type(v) in (float,int) and 0<=v<=1 for v in pos):
                 self.position = tuple(pos)
+            for table in self.bindings.values():
+                table.update(dict.fromkeys(ACTIONS,0))
             for kind,allowed in (('键盘',KEYS),('鼠标',MOUSE)):
                 table = self.bindings[kind]
                 for action in ACTIONS:
@@ -124,7 +134,7 @@ class Controls:
     def save(self):
         tmp = self.path.with_suffix('.tmp')
         data = dict(keys=self.keys,mode=self.mode,enabled=self.enabled,
-                    desktop=self.desktop,bindings=self.bindings,chests=self.chests,
+                    desktop=self.desktop,ocr=self.ocr,bindings=self.bindings,chests=self.chests,
                     region=self.region,position=self.position,theme=self.theme)
         try:
             tmp.write_text(json.dumps(data,ensure_ascii=False),'utf8')

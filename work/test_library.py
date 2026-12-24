@@ -71,6 +71,60 @@ def local_pack(folder: Path):
     print('PASS local ZIP and folder, file and total size limits, truncated ZIP')
 
 
+def drop_handle(*paths: Path) -> int:
+    import ctypes as ct
+    import struct
+    data = struct.pack('<IiiII',20,0,0,0,1)+('\0'.join(map(str,paths))+'\0\0').encode('utf-16-le')
+    kernel = ct.windll.kernel32
+    kernel.GlobalAlloc.restype = kernel.GlobalLock.restype = ct.c_void_p
+    handle = kernel.GlobalAlloc(0x42,len(data))
+    assert handle
+    address = kernel.GlobalLock(ct.c_void_p(handle))
+    assert address
+    ct.memmove(address,data,len(data))
+    kernel.GlobalUnlock(ct.c_void_p(handle))
+    return handle
+
+def send_drop(window, *paths: Path):
+    import win32con as wc
+    import win32gui as gui
+    hwnd = gui.GetParent(window.winfo_id())
+    assert gui.GetWindowLong(hwnd,wc.GWL_EXSTYLE) & wc.WS_EX_ACCEPTFILES
+    gui.SendMessage(hwnd,wc.WM_DROPFILES,drop_handle(*paths),0)
+
+
+def drops(ui,folder: Path):
+    import time
+    root = ui.root
+    sample = folder/'白银之城 地图.ZIP'
+    sample.write_bytes(b'broken')
+    with patch.object(ui,'start') as start:
+        for wrong in [(sample,sample), (folder/'sample.crdownload',), (folder/'progress.json',)]:
+            send_drop(root,*wrong)
+            root.update()
+            start.assert_not_called()
+        for path in (sample,folder):
+            send_drop(root,path)
+            root.update()
+            start.assert_called_once_with(path)
+            start.reset_mock()
+        ui.running = True
+        send_drop(root,sample)
+        root.update()
+        start.assert_not_called()
+        ui.running = False
+    send_drop(root,sample)
+    stop = time.monotonic()+5
+    root.update()
+    while ui.running:
+        assert time.monotonic()<stop
+        time.sleep(.01)
+        root.update()
+    assert 'ZIP 不完整' in ui.status.cget('text')
+    assert ui.drop.cget('state')=='normal' and not ui.success
+    print('PASS native ZIP and folder drop, CJK, multiple, wrong type, busy and retry')
+
+
 def setup_links(folder: Path):
     import tkinter as tk
     from library_setup import Setup
@@ -78,24 +132,34 @@ def setup_links(folder: Path):
     root.withdraw()
     try:
         with patch('library_setup.webbrowser.open') as browse, patch('library_setup.install') as submit:
-            ui = Setup(root, folder / 'library-map')
+            ui = Setup(root, folder / 'library-map',auto_scan=False)
             browse.assert_not_called()
             ui.online.invoke()
-            browse.assert_called_once_with(AUTHOR)
+            url = AUTHOR+'/archive/refs/heads/main.zip'
+            browse.assert_called_once_with(url)
+            ui.open_author()
+            browse.assert_called_with(AUTHOR)
             submit.assert_not_called()
             assert not ui.running and 'Gucia Library' in ui.online.cget('text')
             browse.return_value = False
             ui.online.invoke()
-            assert AUTHOR in ui.status.cget('text')
+            assert url in ui.status.cget('text')
+            with patch.object(root,'clipboard_clear'),patch.object(root,'clipboard_append') as copy:
+                ui.online.invoke()
+                copy.assert_called_once_with(url)
             with patch.object(ui, 'start') as start, patch('library_setup.filedialog.askopenfilename', return_value='map.zip'), \
                     patch('library_setup.filedialog.askdirectory', return_value='map'):
+                ui.drop.invoke()
+                start.assert_called_once_with(Path('map.zip'))
+                start.reset_mock()
                 ui.zip.invoke()
                 start.assert_called_once_with(Path('map.zip'))
                 ui.folder.invoke()
                 start.assert_called_with(Path('map'))
+        drops(ui,folder)
     finally:
         root.destroy()
-    print('PASS manual author link, browser fallback and both local import buttons')
+    print('PASS direct ZIP link and author link, browser fallback and both local import buttons')
 
 
 def public_resources(app):

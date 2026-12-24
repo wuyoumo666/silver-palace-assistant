@@ -64,7 +64,7 @@ def validate():
     print('PASS measured offsets, no pass-by, stale/partial loot, cancellation, timer, occlusion and same-site conflict')
 
 def through_reader():
-    reader=Reader()
+    reader=Reader('Windows')
     try:
         start=time.monotonic()
         while reader.busy and not reader.failed and time.monotonic()-start<10:time.sleep(.02)

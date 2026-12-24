@@ -4,6 +4,7 @@ import queue
 import struct
 import subprocess
 import threading
+import time
 from PIL import Image, ImageChops, ImageFilter
 from locator import ROOT
 
@@ -49,36 +50,96 @@ OCR_SCRIPT = ROOT / 'read_tasks.ps1'
 
 
 class Reader:
-    def __init__(self):
+    def __init__(self, preferred: str = 'ONNX'):
+        self.preferred = preferred
         self.jobs = queue.Queue()
         self.results = queue.Queue()
         self.proc = None
         self.failed = self.closed = False
         self.busy = True
+        self.engine = ''
         threading.Thread(target=self.run,daemon=True).start()
 
-    def run(self):
+    def _watch(self, proc, stop):
+        # readline 在 Windows 管道上没有超时。只终止由本 Reader 启动的子进程。
+        while not stop.wait(.12):
+            if self.deadline and time.monotonic()>self.deadline:
+                self._stop_process(proc)
+                return
+
+    @staticmethod
+    def _stop_process(proc):
         try:
-            with subprocess.Popen(['powershell.exe','-NoLogo','-NoProfile','-NonInteractive',
-                                   '-File',str(OCR_SCRIPT)],stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                                  creationflags=subprocess.CREATE_NO_WINDOW) as proc:
-                self.proc = proc
+            if proc.poll() is None:
+                proc.terminate()
+        except OSError:
+            pass
+
+    def _windows(self):
+        stop = threading.Event()
+        with subprocess.Popen(['powershell.exe','-NoLogo','-NoProfile','-NonInteractive',
+                               '-File',str(OCR_SCRIPT)],stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                              creationflags=subprocess.CREATE_NO_WINDOW) as proc:
+            self.proc = proc
+            self.deadline = time.monotonic()+4
+            threading.Thread(target=self._watch,args=(proc,stop),daemon=True).start()
+            try:
+                if self.closed:
+                    return
                 if proc.stdout.readline().strip()!=b'READY':
-                    raise RuntimeError('OCR unavailable')
+                    raise RuntimeError('Windows OCR unavailable')
+                self.deadline = 0.
+                self.engine = 'Windows'
+                def read(parts):
+                    self.deadline = time.monotonic()+1.4
+                    try:
+                        return recognize(proc,parts)
+                    finally:
+                        self.deadline = 0.
+                self._process(read)
+            finally:
+                stop.set()
+                self._stop_process(proc)
+                self.proc = None
+
+    def _process(self,read):
+        while not self.closed:
+            if self.pending is None:
                 self.busy = False
-                while not self.closed:
-                    job = self.jobs.get()
-                    if job is None:
-                        break
-                    parts,meta = job
-                    lines = recognize(proc,parts)
-                    del parts,job
-                    self.results.put((lines,meta))
-                    self.busy = False
-        except (OSError,RuntimeError,ValueError,KeyError,TypeError):
+                self.pending = self.jobs.get()
+            if self.pending is None or self.closed:
+                break
+            parts,meta = self.pending
+            lines = read(parts)
+            self.pending = None
+            del parts
+            if not self.closed:
+                self.results.put((lines,meta))
+
+    def _offline(self):
+        from offline_ocr import OfflineOCR
+        offline = OfflineOCR()
+        self.engine = 'ONNX'
+        self._process(offline.recognize)
+
+    def run(self):
+        self.pending = None
+        order = (self._offline,self._windows) if self.preferred=='ONNX' else (self._windows,self._offline)
+        try:
+            for start in order:
+                if self.closed:
+                    return
+                try:
+                    start()
+                    return
+                except Exception:
+                    # 保留原帧和采集时间，只转交备用引擎一次，主线程仍会拒绝过期结果。
+                    self.busy = True
+                    self.engine = ''
             self.failed = not self.closed
         finally:
+            self.pending = None
             self.proc = None
 
     def submit(self,parts,meta):
@@ -90,8 +151,5 @@ class Reader:
         self.closed = True
         self.jobs.put(None)
         proc = self.proc
-        if proc and proc.poll() is None:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+        if proc:
+            self._stop_process(proc)

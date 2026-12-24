@@ -1,4 +1,4 @@
-"""模拟单文件解压后的脚本目录与独立 LOCALAPPDATA，不启动游戏或真实 OCR。"""
+"""模拟免安装版的脚本目录与独立 LOCALAPPDATA，不启动游戏或真实 OCR。"""
 import os
 from pathlib import Path
 import runpy
@@ -20,11 +20,13 @@ def check(folder: Path):
     user = DATA_DIR/'library-user'
     user.mkdir()
     source = ROOT if (ROOT/'chests.json').exists() else ROOT/'library-map'
-    for name in ['gucia.json','chests.json','districts.json','explore.json','quests.json','objectives.json']:
+    for name in ['gucia.json','chests.json','districts.json','explore.json','quests.json']:
         shutil.copyfile(source/name,BASE/name)
+    if (source/'objectives.json').exists():
+        shutil.copyfile(source/'objectives.json',BASE/'objectives.json')
     with patch('task_reader.threading.Thread.start'),patch('task_reader.subprocess.Popen') as proc:
         proc.return_value.__enter__.return_value.stdout.readline.return_value = b'READY'
-        reader = Reader()
+        reader = Reader('Windows')
         reader.jobs.put(None)
         reader.run()
         command = proc.call_args.args[0]

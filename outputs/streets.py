@@ -18,6 +18,13 @@ def tile(x:int,y:int) -> Image.Image:
         return im.convert('RGB')
 
 
+def close_tiles():
+    if tiles.cache_info().currsize:
+        tiles().close()
+        tiles.cache_clear()
+        tile.cache_clear()
+
+
 class Streets:
     def __init__(self,city:Image.Image):
         self.city = city

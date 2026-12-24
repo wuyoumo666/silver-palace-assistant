@@ -26,7 +26,7 @@ def run(left,banner,right):
 
 if __name__=='__main__':
     t=Tracker(Planner(json.loads((BASE/'chests.json').read_text('utf8'))['points']).spots)
-    rd=Reader()
+    rd=Reader('Windows')
     try:
         start=time.monotonic()
         while rd.busy and not rd.failed and time.monotonic()-start<10:time.sleep(.02)

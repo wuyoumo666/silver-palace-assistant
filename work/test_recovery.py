@@ -79,6 +79,8 @@ def controls(r,g):
     pad.assign('recover',combo)
     assert pad.keys['recover']==combo
     pad.bind_key('键盘','recover',119)
+    assert not pad.bindings['键盘']['recover'] and '已用于' in pad.message
+    pad.bind_key('键盘','recover',96)
     pad.bind_key('鼠标','recover',6)
     saved = Controls(pad.path)
     assert saved.keys==pad.keys and saved.bindings==pad.bindings
@@ -126,7 +128,7 @@ def controls(r,g):
         r.reset_scan()
         play.check(combo,23.3)
         assert not r.done
-        for code in (119,6):
+        for code in (96,6):
             r.tracker.reset()
             for i in range(3):
                 r.apply_text(frame(),SOLO,False,30+i*.3,0 if i==2 else None)

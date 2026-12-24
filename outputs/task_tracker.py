@@ -32,7 +32,7 @@ HIGH_SAFES = {BY_ID[k] for k in ('SF1001','SF0703','SF0503','SF0001') if k in BY
 
 
 CHEST_ACTION = re.compile(r'(?:[开丌廾][启啓啟]|打开)[宝宔寶主][箱筘箝]')
-LOOT = re.compile(r'(反应[釜斧莹]?晶体|[盎盍]司|声望)\s?[xX]?(\d*)')
+LOOT = re.compile(r'(反应[釜斧莹]?晶体|[盎盍]司|(?:反应金晶体|[金盗]司)(?=\s?[xX]?\d)|声望)\s?[xX]?(\d*)')
 
 
 BASIC = {'晶体':5,'盎司':1000,'声望':10}

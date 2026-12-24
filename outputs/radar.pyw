@@ -1,4 +1,7 @@
 import sys
+import os
+import subprocess
+from ui_font import FAMILY
 import time
 from pathlib import Path
 sys.dont_write_bytecode = True
@@ -73,7 +76,7 @@ from desk import Desk
 from docking import place, snap
 from motion import PageMotion
 from guide import Guide, ease
-from gamepad import Controls
+from gamepad import Controls, KEYBOARD, START_HINT
 from play import Play
 from atlas_data import INFO, BY_ID, FLOORS, offset, relative, load_progress, export_progress
 from atlas_panel import Atlas
@@ -136,6 +139,7 @@ class Radar:
         self.history = json.loads(self.history_path.read_text('utf8')) if self.history_path.exists() else []
         self.history = [row for row in self.history if row[0] in self.done or row[0] in self.inferred]
         self.reader = None
+        self.last_engine = ''
         self.reader_until = 0.
         self.bad_frame = ''
         self.bad_count = 0
@@ -154,7 +158,7 @@ class Radar:
         self.notice = ''
         self.slide_job = None
         self.origin = root.winfo_screenwidth()//2,max(24,self.p(28))
-        self.closing = self.minimized = False
+        self.restart = self.closing = self.minimized = False
         root.protocol('WM_DELETE_WINDOW',self.request_close)
         root.title('白银之城 · 寻宝雷达')
         root.overrideredirect(True)
@@ -196,6 +200,31 @@ class Radar:
     def report(self, reason: str, *ids: int):
         if self.live:
             self.diagnostics(reason,*ids)
+
+    def open_data(self):
+        try:
+            os.startfile(DATA_DIR)
+        except OSError:
+            messagebox.showerror('无法打开文件夹',str(DATA_DIR),parent=self.root)
+
+    def update_map(self):
+        from library_setup import prepare
+        from streets import close_tiles
+        if BASE!=LIBRARY and not messagebox.askokcancel('导入 Library 地图',
+                '旧版地图和进度将保留。导入后切换到独立的 Library 存档。',parent=self.root):
+            return
+        def pause():
+            if self.live:
+                self.manual(None)
+                self.ui.return_bar()
+            close_tiles()
+
+        self.root.withdraw()
+        if prepare(LIBRARY,None,self.root,before_import=pause):
+            self.restart = self.closing = True
+            self.root.destroy()
+        else:
+            self.root.deiconify()
 
     def request_close(self):
         if self.closing:
@@ -342,14 +371,14 @@ class Radar:
         px = self.p(size)
         weight = 'bold' if bold else 'normal'
         item = self.cv.create_text(self.p(x), self.p(y), text=text, anchor=anchor,
-                                   fill=color or self.pal['text'], font=('Microsoft YaHei UI', -px, weight))
+                                   fill=color or self.pal['text'], font=(FAMILY, -px, weight))
         if menu and limit and len(text)*size >= limit-4:
             while px > self.p(10.5):
                 bounds = self.cv.bbox(item)
                 if not bounds or bounds[2]-bounds[0] <= self.p(limit):
                     break
                 px -= 1
-                self.cv.itemconfigure(item, font=('Microsoft YaHei UI', -px, weight))
+                self.cv.itemconfigure(item, font=(FAMILY, -px, weight))
 
     def press(self,e):
         x,y = self.motion.local(e.x,e.y)
@@ -473,7 +502,8 @@ class Radar:
         if self.live:
             self.manual(None)
             return
-        if not messagebox.askyesno('实时模式有封号风险',
+        tips = START_HINT+'\n\n' if self.pad.desktop and self.pad.bindings['键盘']==KEYBOARD else ''
+        if not messagebox.askyesno('实时模式有封号风险',tips+
                 '国服公平运营声明禁止第三方辅助工具。实时识图可能导致封号。\n\n'
                 '开启后会在本机读取前台游戏的小地图、交互、任务栏、完成提示、奖励栏及宝箱附近的画面中央区域，'
                 '自动记录匹配到的完成提示。可在设置里找回。不会保存截图。\n\n仍要开启吗？',
@@ -771,7 +801,17 @@ class Radar:
             self.guide.close()
             self.stop_reader()
 
+    def switch_ocr(self):
+        self.pad.ocr = 'Windows' if self.pad.ocr=='ONNX' else 'ONNX'
+        self.pad.save()
+        if self.reader:
+            self.reset_scan('中断：切换文字识别')
+            self.stop_reader()
+        self.last_drawn = None
+        self.render()
+
     def stop_reader(self):
+        self.last_engine = ''
         if self.reader:
             self.reader.close()
             self.reader = None
@@ -795,7 +835,7 @@ class Radar:
     def read_tasks(self,focus):
         self.reader_until = time.monotonic()+15
         if not self.reader:
-            self.reader = Reader()
+            self.reader = Reader(self.pad.ocr)
         reader = self.reader
         now = time.monotonic()
         if not reader.results.empty():
@@ -809,6 +849,11 @@ class Radar:
                 self.report('丢弃：文字识别耗时过长')
             else:
                 self.apply_text(regions,fix,under,at,tier,effect)
+        engine = getattr(reader,'engine','')
+        if engine and self.last_engine!=engine:
+            source = '自动回退至' if engine!=self.pad.ocr else '使用'
+            self.report('识别：'+source+('内置离线识别' if engine=='ONNX' else 'Windows 识别'))
+            self.last_engine = engine
         if reader.failed:
             self.ui.environment_tip('OCR')
         if reader.busy or reader.failed or now<self.next_scan:
@@ -957,7 +1002,7 @@ class Radar:
             self.observer.pending = None
             if self.fix is None and self.entry_fix:
                 self.fix,self.status = self.entry_fix,'入口参考'
-        key = (self.status,self.reward_active(),self.observer.group_blocked,bool(self.reader and self.reader.failed),
+        key = (self.status,self.reward_active(),self.observer.group_blocked,self.last_engine,bool(self.reader and self.reader.failed),
                self.play.locating(),bool(self.fix and self.fix.score>=.55),
                (self.fix.x, self.fix.y, self.fix.angle) if self.fix else None)
         if key != self.last_drawn:
@@ -1271,6 +1316,11 @@ if __name__ == '__main__':
         wait_for_desktop()
         show_desktop(root)
         root.mainloop()
+        if app.restart:
+            if FROZEN:
+                data_lock.close()
+            command = [sys.executable] if FROZEN else [sys.executable,'-B','-X','utf8',str(ROOT/'radar.pyw'),'--library']
+            subprocess.Popen(command,creationflags=subprocess.CREATE_NO_WINDOW)
     except Exception as err:
         messagebox.showerror('寻宝雷达', str(err))
         raise

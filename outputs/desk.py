@@ -300,8 +300,8 @@ class Desk:
         self.issues.append(problem)
         r = self.r
         if problem=='OCR':
-            r.report('不可用：Windows 文字识别未就绪')
-            r.notice = '文字识别不可用 · 请安装简体中文 OCR'
+            r.report('不可用：两种文字识别均未就绪')
+            r.notice = '文字识别不可用 · 请检查解压文件'
         else:
             r.report('截屏异常：'+problem)
             r.notice = '画面全黑 · 请用无边框全屏' if problem=='黑屏' else '曝光异常 · 请尝试关闭 Windows HDR'
@@ -312,8 +312,8 @@ class Desk:
         r, p = self.r, self.r.pal
         problem = self.issues[0]
         if problem=='OCR':
-            title = '文字识别不可用'
-            first = '请安装简体中文 OCR 语言包，重启助手。'
+            title = '简体中文 OCR 不可用'
+            first = '请完整解压新版 ZIP，再启动助手。'
             second = '小地图定位、灵动岛指路、手动和手柄标记不受影响。'
         else:
             title = '连续截到黑屏' if problem=='黑屏' else '小地图曝光异常'
@@ -626,14 +626,18 @@ class Desk:
         self.button(358, 400, 100, 36, '导入进度', partial(r.transfer, True), radius=12)
         self.button(466, 400, 103, 36, '导出进度', partial(r.transfer, False), radius=12)
 
-        # Texture Card 4：实时识图风险提示
-        self.tile(24, 462, 570, 90, p['panel'], 16, outline=p['warn_edge'] if r.live else p['border'])
-        w_icon = r.assets.glyph('warn', r.p(20), p['icon_warn'])
-        r.assets.hold(w_icon)
-        r.cv.create_image(r.p(49), r.p(507), image=w_icon)
-        r.label(69, 495, '实时模式会读取游戏画面，存在封号风险。', 12, p['text'], bold=True)
-        r.label(69, 519, '默认关闭。手动地图与任务攻略可离线独立使用。', 10.5, p['dim'])
-        self.button(443, 487, 126, 40, '停止识别' if r.live else '开启识别…', self.toggle_live, 'warn', 12.5, radius=20)
+        self.button(24, 462, 160, 36, '更新地图包', r.update_map, radius=12)
+        self.button(192, 462, 186, 36, '打开数据文件夹', r.open_data, radius=12)
+        label = '内置识别优先' if r.pad.ocr=='ONNX' else 'Windows 识别优先'
+        if r.reader and r.reader.failed:
+            label = '识别不可用'
+        elif r.last_engine and r.last_engine!=r.pad.ocr:
+            label = '已回退到'+('内置识别' if r.last_engine=='ONNX' else 'Windows')
+        self.button(386, 462, 208, 36, label+' · 切换', r.switch_ocr, size=11.5, radius=12)
+        self.tile(24, 508, 570, 64, p['panel'], 16, outline=p['warn_edge'] if r.live else p['border'])
+        r.label(43, 528, '实时模式会读取游戏画面，存在封号风险。', 12, p['text'], bold=True)
+        r.label(43, 551, '默认关闭。手动地图与任务攻略可离线使用。', 10.5, p['dim'])
+        self.button(443, 516, 126, 46, '停止识别' if r.live else '开启识别…', self.toggle_live, 'warn', 12.5, radius=20)
 
     def controller(self):
         self.pad_previous, self.page = self.page, '手柄'

@@ -6,6 +6,7 @@ from atlas_data import INFO, FLOORS, ENTRIES, offset, relative, picture_path
 from atlas_panel import GUIDES
 from gamepad import describe, key_name
 from navigation import distance
+from ui_font import FALLBACK
 from roads import length_of
 from quests import QUESTS, zones
 from theme import round_image, render_divider
@@ -26,7 +27,10 @@ WIDTH = 344
 
 @lru_cache(maxsize=24)
 def font(px: int, bold: bool):
-    return ImageFont.truetype('msyhbd.ttc' if bold else 'msyh.ttc', max(8, px))
+    try:
+        return ImageFont.truetype('msyhbd.ttc' if bold else 'msyh.ttc', max(8, px))
+    except OSError:
+        return ImageFont.truetype(str(FALLBACK) if FALLBACK.exists() else 'arial.ttf',max(8,px))
 
 
 @lru_cache(maxsize=2)

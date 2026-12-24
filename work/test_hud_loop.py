@@ -27,6 +27,7 @@ def wait_for(fn):
         time.sleep(.02)
 
 try:
+    r.pad.ocr='Windows'
     r.ui.chests()
     r.hud=False
     r.live=True
