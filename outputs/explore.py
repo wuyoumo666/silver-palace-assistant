@@ -65,6 +65,7 @@ class Planner:
         self.best = math.inf
         self.signature = None
         self.skipped: set[int] = set()
+        self.deferred: set[int] = set()
         self.pinned: int | None = None
 
     def nearby_grids(self) -> dict[int,int]:
@@ -163,7 +164,7 @@ class Planner:
         if reliable:
             self.best = min(self.best,distances[self.route[0]])
 
-    def targets(self, fix: Fix, hidden: set[int], under: bool) -> list[tuple]:
+    def targets(self, fix: Fix, hidden: set[int], under: bool, just_deferred: int | None = None) -> list[tuple]:
         key = (frozenset(self.selected),under,self.prefer,self.enabled)
         if key != self.signature:
             self.signature = key
@@ -176,7 +177,15 @@ class Planner:
             return []
         if not (dist.keys() - self.skipped):
             self.skipped.clear()
-        eligible = {n:d for n,d in dist.items() if n not in self.skipped}
+        available = dist.keys() - self.skipped
+        regular = available - self.deferred
+        if self.pinned in available:
+            regular.add(self.pinned)
+        # 同一筛选下常规点位用尽后，延后项仍能组成复核路线。
+        pool = regular or available
+        if not regular and len(pool)>1:
+            pool.discard(just_deferred)
+        eligible = {n:d for n,d in dist.items() if n in pool}
         def cost(n: int) -> float:
             return eligible[n] * (.48 if self.prefer and self.spots[n].category=='珍藏' else 1)
         ranked = sorted(eligible,key=cost)

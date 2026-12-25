@@ -211,6 +211,29 @@ def public_resources(app):
     print('PASS public icon, guides, ambiguous step, old saves, streets and fallback')
 
 
+def public_pass(app):
+    from PIL import Image
+    from atlas_data import BY_ID
+    from locator import Fix
+    from observations import ICON
+    n = BY_ID['FC0406']
+    app.live = True
+    with patch('time.monotonic') as clock:
+        for i,y in enumerate((317,320,323,326,329,332)):
+            clock.return_value = 30+i*.15
+            app.fix = Fix(2281,y,0,.76)
+            frame = Image.new('RGB',(192,192))
+            frame.paste(app.city.crop((2227,y-54,2335,y+54)).resize((160,160)),(16,16))
+            app.observe(frame)
+        assert app.deferred=={n} and not app.done and not app.inferred
+        frame.paste(ICON,(104,72),ICON)
+        clock.return_value += .15
+        app.observe(frame)
+        assert not app.deferred and not app.done and not app.inferred
+    app.manual(None)
+    print('PASS public moving map, deferred only and icon recovery without private templates')
+
+
 def startup():
     import tkinter as tk
     import capture
@@ -226,6 +249,7 @@ def startup():
         assert not app.live and not app.done
         from observations import HAS_TEMPLATES
         assert not HAS_TEMPLATES
+        public_pass(app)
         pose = Fix(1376,532,0,.78)
         app.apply_text([[],[],[],['F 开启宝箱']],pose,False,1)
         assert not app.done
@@ -234,6 +258,17 @@ def startup():
         assert app.done==[BY_ID['FC0304']] and len(app.history)==1
         app.restore(BY_ID['FC0304'])
         assert not app.done and not app.history
+        start = [[],[],[],['开启宝箱']]
+        paid = [[],[],['反应釜晶体 ×10','盎司 ×2000','声望 ×20'],[]]
+        empty = [[],[],[],[]]
+        for i,x in enumerate((2294,2287,2281,2275,2268)):
+            app.apply_text(start if i==0 else paid if i==4 else empty,Fix(x,325,0,.76),False,10+i*.34)
+        assert app.done==[BY_ID['FC0406']]
+        app.restore(BY_ID['FC0406'])
+        for i,y in enumerate((1572,1576,1580,1584,1586,1586,1586)):
+            app.apply_text(start if i==0 else paid if i>=5 else empty,Fix(1287,y,0,.76),False,20+i*.34)
+        assert not app.done and not app.history
+        print('PASS public map sprint and same-tier crossing without private templates')
         print('PASS Library ordinary chest without templates, duplicate suppression and undo')
         assert set(app.plan.spots) == set(INFO) and len(INFO) == len(BY_ID)
         assert set(app.plan.categories) <= {item for group in GROUPS.values() for item in group}

@@ -19,6 +19,11 @@ GROUPS = {
     '战斗挑战': ('强敌', '清剿', '委托', '危机', '噩梦', '悬赏'),
     '城市探索': ('纵向水道', '重启水道', '环流水道', '思维图钉', '地标', '误锁电门', '可疑区域'),
 }
+PRESETS = (
+    ('寻宝', '宝箱与解谜', (*CHESTS, '节庆箱', '保险箱', '解谜', '密码箱')),
+    ('采集', '采集材料', MATERIALS),
+    ('任务', '街区任务', KINDS),
+)
 
 
 def _style_spec(p: dict, style: str):
@@ -509,14 +514,27 @@ class Desk:
         self.start('做任务' if self.draft <= set(KINDS) else
                    '找宝箱' if self.draft <= set(CHESTS) else '探索')
         self.r.plan.selected = self.draft.copy()
+        self.r.save_filters()
         if bar:
             self.return_bar()
+
+    def apply_preset(self, group: str, items: tuple[str, ...]):
+        valid = {item for item in items if item in self.r.plan.categories}
+        if valid:
+            self.draft = valid
+            self.group = group
 
     def options(self):
         r = self.r
         p = r.pal
         self.heading('筛选指引目标', self.back)
         r.label(24, 92, '选择要找的目标类型', 16, p['text'], bold=True)
+        for i, (label, group, items) in enumerate(PRESETS):
+            valid = {item for item in items if item in r.plan.categories}
+            if not valid:
+                continue
+            self.button(200 + 72 * i, 76, 66, 32, label, partial(self.apply_preset, group, items),
+                        'on' if self.draft == valid else '', 12, radius=16)
         self.button(422, 76, 84, 32, '全选所有组', partial(self.draft.update, r.plan.categories), 'quiet', 12)
         self.button(511, 76, 84, 32, '清空所有组', self.draft.clear, 'quiet', 12)
         available = {k: [item for item in items if item in r.plan.categories] for k, items in GROUPS.items()}
@@ -798,6 +816,9 @@ class Desk:
         r = self.r
         p = r.pal
         self.heading('记录与恢复', self.back)
+        if r.deferred:
+            self.button(124, 533, 132, 34, f'清空延后（{len(r.deferred)}）', r.clear_deferred, 'link', 12)
+        self.button(362, 533, 124, 34, '导出诊断摘要', r.export_diagnosis, 'link', 12)
         prior = {row[0] for row in r.history}
         manual = {row[0]:row for row in r.history if row[1]=='快捷补记'}
         auto = [row for row in reversed(r.history) if row[0] not in manual]

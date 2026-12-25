@@ -8,10 +8,101 @@ from test_recognition import frame, START, PAIR
 from task_tracker import Tracker
 from atlas_data import BY_ID
 from gamepad import BUTTONS, Controls
+from locator import Fix
 
 FC = BY_ID['FC0406']
 BC = BY_ID['BC0004']
 NEXT = BY_ID['FC1013']
+RUN = BY_ID['FC1106']
+ORIGIN = Fix(1661,1637,328,.686)
+
+
+def delayed_run(spots):
+    def step(dx,rows=()):
+        return frame(loot=rows),None,replace(ORIGIN,x=ORIGIN.x+dx)
+    run = [step(dx) for dx in range(6,42,6)]
+    reward = [step(42,LOOT),step(45,LOOT)]
+    for start in (BEFORE,[(START,None)]):
+        for dx in (-1,0,1):
+            p = replace(ORIGIN,x=ORIGIN.x+dx)
+            assert replay(spots,p,start+run+reward)==[RUN]
+            assert not replay(spots,p,start+run+reward,{RUN})
+            assert not replay(spots,p,start+run+[step(42,LOW)]*2)
+            assert not replay(spots,p,start+run+[step(42,LOOT[:2])]*2)
+            assert not replay(spots,p,start+run+[step(36)]*8+reward)
+            assert not replay(spots,p,start+run+[step(45),step(51,LOOT)]*2)
+            assert not replay(spots,p,start+run[:2]+[(frame(),None,None)]+run[2:]+reward)
+            assert not replay(spots,p,start+run[:2]+run[5:]+reward)
+            assert not replay(spots,p,start+run+[(frame(banner='任务完成'),None)]+reward)
+        for category in ('基础','精工','保险箱','密码箱'):
+            pair = {RUN:spots[RUN],42:replace(spots[RUN],x=1683,category=category)}
+            assert not replay(pair,ORIGIN,start+run+reward,{42})
+    assert not replay(spots,ORIGIN,BEFORE+run)
+    assert not replay(spots,ORIGIN,BEFORE+run+reward[:1])
+    print('PASS FC1106 late first reward, run offsets, prompt or missed, timeout, jump, cover, adjacent chest and lock')
+
+
+def overlapping_lock(spots):
+    n = BY_ID['BC1107']
+    for x in (1688,1689,1690):
+        p = Fix(x,1615,0,.72)
+        assert replay(spots,p,[(START,None),(frame(loot=LOW),None)])==[n]
+        assert not replay(spots,p,BEFORE+[(frame(loot=LOW),None)]*2)
+        for rows in (LOOT,LOW[:2],[]):
+            assert not replay(spots,p,[(START,None),(frame(loot=rows),None)])
+        assert not replay(spots,p,[(START,None),(frame('撬锁'),None),(frame(loot=LOW),None)])
+    assert not replay(spots,replace(p,x=1692),[(START,None),(frame(loot=LOW),None,p)])
+    print('PASS BC1107 with SF1106 present from start, new lock, wrong or incomplete reward')
+
+
+def precious_run(spots):
+    first = ['反应金品体x20','》《万物研究》x2','的镀金|x2','adx4000']
+    second = ['反应金品体x20','物研究》拓x2','的镀金书签x2','盎司x4000','趣声望x40']
+    for rows in (second,second[1:],second[:-1],['反应金品体x10',*second[1:]]):
+        t = Tracker(spots)
+        for at,x,y,score,data in [
+                (1.48,1975,1586,.68,START),(2.46,1975,1586,.68,frame()),
+                (3.23,1975,1586,.69,frame()),(3.97,1975,1586,.65,frame()),
+                (4.37,1975,1588,.71,frame(banner='LEVEL',loot=first))]:
+            assert not t.feed(data,Fix(x,y,0,score),False,at,set())
+        data = frame(banner='EVEL 声望值+40 3040/4900',loot=rows)
+        event = t.feed(data,Fix(1976,1590,0,.67),False,5.4,set())
+        if rows in (second,second[1:]):
+            assert event and event[0]==BY_ID['LC1101']
+        else:
+            assert not event
+    print('PASS LC1101 measured OCR and timing, split crystal, incomplete and conflicting rewards')
+
+
+def slow_reader(r,g):
+    from queue import Queue
+    from types import SimpleNamespace
+    paid = frame(loot=LOOT)
+    r.reader = SimpleNamespace(results=Queue(),busy=True,failed=False,close=lambda:None)
+    with patch.dict(g,gui=SimpleNamespace(GetForegroundWindow=lambda:42)),patch('time.monotonic') as clock:
+        for case in ('old','session','window','tier','task','cross','weak','partial','ok'):
+            r.reset_scan()
+            for i,data in enumerate([frame(),frame(),paid]):
+                r.apply_text(data,ORIGIN,False,10+i*.3)
+            for i in range(1,10):
+                pos = replace(ORIGIN,x=1661+i*3)
+                if case=='cross' and i==5:
+                    pos = replace(ORIGIN,x=1689,y=1615)
+                if case=='weak' and i==5:
+                    pos = None
+                r.tracker.record_position(pos,10.6+i*.3)
+            clock.return_value = 14.1 if case=='old' else 13.
+            rows = frame(loot=LOOT[:2]) if case=='partial' else paid
+            if case=='task':
+                rows = frame(banner='任务完成',loot=LOOT)
+            meta = (10.9,41 if case=='window' else 42,r.scan_session-int(case=='session'),
+                    replace(ORIGIN,x=1664),False,0 if case=='tier' else None,False)
+            r.reader.results.put((rows,meta))
+            r.read_tasks(42)
+            assert r.done==([RUN] if case=='ok' else []),(case,r.done)
+    r.stop_reader()
+    r.save([])
+    print('PASS slow OCR only verifies prior full reward, rejects expired, stale session, switch, conflict, ambiguous path')
 
 
 def automatic(spots):
@@ -32,6 +123,85 @@ def automatic(spots):
         assert not replay(spots,p,[(START,None),overlap,(frame(loot=LOW),None)])
         assert not replay(spots,p,BEFORE+events[:2]+[(frame(banner='任务完成'),None)])
     print('PASS late rows while running, weak position, lingering button, jumps and conflict')
+
+
+def sprint(spots):
+    paid = frame(loot=LOOT)
+    for dx in (-1,0,1):
+        p = replace(ROOF,x=ROOF.x+dx)
+        def step(x,rows=()):
+            return frame(loot=rows),None,replace(p,x=x+dx)
+        run = [step(2287),step(2281)]
+        delayed = [step(2276,LOOT),step(2272,LOOT)]
+        assert replay(spots,p,BEFORE+run+delayed)==[FC]
+        assert not replay(spots,p,BEFORE+delayed)
+        assert not replay(spots,p,BEFORE+run+[(frame(),None,None)]+delayed)
+        assert not replay(spots,p,BEFORE+run+[step(2276,LOOT[:2])]*3)
+        assert not replay(spots,p,BEFORE+run+[(frame(),1,replace(p,x=2276))]*2)
+        start = [(START,None)]+run+[step(2275)]
+        assert replay(spots,p,start+[step(2268,LOOT)])==[FC]
+        assert replay(spots,p,start+[step(2268,LOOT[:1]),step(2263,LOOT[1:])])==[FC]
+        assert not replay(spots,p,start+[step(2268,LOOT[:2])])
+        assert not replay(spots,p,start+[step(2268,LOW)])
+        assert not replay(spots,p,start+[step(2268)]*12+[step(2268,LOOT)])
+        assert not replay(spots,p,[(START,None),step(2268,LOOT)])
+        assert not replay(spots,p,start+[(frame(banner='任务完成'),None,None),step(2268,LOOT)])
+        assert not replay(spots,p,start+[(paid,None,replace(p,x=2268,score=.5))])
+    print('PASS delayed first reward after continuous sprint, split rows, gaps, jumps and stale evidence')
+
+
+def crossing(spots):
+    a,b = BY_ID['FC1004'],BY_ID['FC1005']
+    paid = frame(loot=LOOT)
+    for dx in (-1,0,1):
+        p = replace(ROOF,x=1287+dx,y=1572)
+        q = replace(p,y=1586)
+        path = [(START,None)]+[(frame(),None,replace(p,y=y)) for y in (1576,1580,1584,1586)]
+        payment = [(paid,None,q)]*3
+        assert not replay(spots,p,path+payment)
+        assert not replay(spots,p,BEFORE+path[1:]+payment)
+        assert not replay(spots,p,path+[(START,None,q)]+payment)
+        assert not replay(spots,p,path+payment,{b})
+        assert not replay(spots,p,path+[(paid,None,None)])
+        assert not replay(spots,p,path+[(frame(),None,p),(paid,None,p)])
+        assert replay(spots,p,[(START,None),(paid,None)]+[BLANK]*6+[(START,None,q)]+payment)==[a,b]
+        other = {a:spots[a],b:replace(spots[b],category='基础')}
+        assert replay(other,p,path+[(START,None,q),(frame(loot=LOW),None,q)])==[b]
+    print('PASS two nearby chests, missed prompts, return, occlusion, fresh interactions and separate rewards')
+
+
+def between_scans(r,g):
+    from PIL import Image
+    from test_auto_scale import MINI, PROMPT, REWARD
+    a = BY_ID['FC1004']
+    p = replace(ROOF,x=1287,y=1572)
+    q = replace(p,y=1586)
+    blank = Image.new('L',REWARD.size)
+    missing = Image.new('L',PROMPT.size)
+    with patch('time.monotonic') as clock:
+        for second in (missing,PROMPT):
+            r.reset_scan()
+            with patch.dict(g,capture=lambda *args,**kw:strip if kw else tip):
+                for at,pos,tip,strip in [(10,p,PROMPT,blank),(10.3,q,second,blank),(10.6,q,missing,REWARD)]:
+                    clock.return_value = at
+                    r.fix = pos
+                    r.track_chests(MINI,42,stationary=True)
+                    if at==10:
+                        assert r.observer.pending and r.observer.candidates==(a,)
+                assert not r.done and not r.tracker.recall(11,[])
+        r.reset_scan()
+        with patch.dict(g,HAS_TEMPLATES=False):
+            for at,pos in [(20,p),(20.2,q),(20.4,p)]:
+                clock.return_value = at
+                r.fix = pos
+                r.track_chests(MINI,42)
+            # 文字识别稍后返回，两张截图的起点终点相同，中途经过的箱子仍须排除。
+            r.apply_text(START,p,False,20)
+            r.apply_text(frame(loot=LOOT),p,False,20.4)
+            assert not r.done and not r.tracker.recall(21,[])
+        r.reset_scan()
+        assert not r.tracker.positions and not r.tracker.prompts
+    print('PASS real image prompt and reward, competing chest between delayed OCR scans, reset')
 
 
 def evidence(spots):
@@ -196,7 +366,14 @@ if __name__=='__main__':
     r,g,tmp=create()
     try:
         automatic(r.plan.spots)
+        sprint(r.plan.spots)
+        delayed_run(r.plan.spots)
+        overlapping_lock(r.plan.spots)
+        precious_run(r.plan.spots)
+        slow_reader(r,g)
+        crossing(r.plan.spots)
         evidence(r.plan.spots)
+        between_scans(r,g)
         controls(r,g)
         g['capture'].assert_not_called()
     finally:

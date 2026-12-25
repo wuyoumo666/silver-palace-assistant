@@ -1,12 +1,72 @@
 """游戏前台时才提交局部画面。只在内存中处理，慢帧直接丢弃。"""
+import ctypes
 import json
 import queue
 import struct
 import subprocess
 import threading
 import time
+import numpy as np
 from PIL import Image, ImageChops, ImageFilter
 from locator import ROOT
+
+
+def disable_power_throttling(handle: int | None = None) -> bool:
+    """关闭 Windows 后台效率模式（EcoQoS），避免游戏前台时 OCR 线程被压进能效小核。"""
+    try:
+        class _PowerThrottling(ctypes.Structure):
+            _fields_ = [('Version', ctypes.c_uint32),
+                        ('ControlMask', ctypes.c_uint32),
+                        ('StateMask', ctypes.c_uint32)]
+        state = _PowerThrottling(1, 1, 0)
+        kernel32 = ctypes.windll.kernel32
+        target = kernel32.GetCurrentProcess() if handle is None else ctypes.c_void_p(int(handle))
+        return bool(kernel32.SetProcessInformation(target, 4, ctypes.byref(state), ctypes.sizeof(state)))
+    except (OSError, AttributeError, ValueError, TypeError):
+        return False
+
+
+class RegionCache:
+    """按 OCR 区域做轻量帧差过滤，画面未变化时复用上次识别结果，双引擎共用。"""
+    THUMB = (64, 48)
+    MAD_LIMIT = 1.5
+    PEAK_LIMIT = 14
+    REFRESH = 2.0
+
+    def __init__(self):
+        self.slots: dict[int, tuple[tuple[int, int], np.ndarray, list[str], float]] = {}
+
+    def clear(self) -> None:
+        self.slots.clear()
+
+    def _thumb(self, part: Image.Image) -> np.ndarray:
+        return np.asarray(part.resize(self.THUMB, Image.Resampling.BOX), dtype=np.int16)
+
+    def check(self, parts: list[Image.Image], now: float) -> tuple[set[int], dict[int, np.ndarray]]:
+        skip: set[int] = set()
+        thumbs: dict[int, np.ndarray] = {}
+        for index, part in enumerate(parts):
+            thumb = self._thumb(part)
+            thumbs[index] = thumb
+            cached = self.slots.get(index)
+            if not cached or cached[0] != part.size or now - cached[3] >= self.REFRESH:
+                continue
+            diff = np.abs(thumb - cached[1])
+            if float(diff.mean()) < self.MAD_LIMIT and int(diff.max()) < self.PEAK_LIMIT:
+                skip.add(index)
+        return skip, thumbs
+
+    def merge(self, parts: list[Image.Image], fresh: list[list[str]], skip: set[int],
+              thumbs: dict[int, np.ndarray], now: float) -> list[list[str]]:
+        merged: list[list[str]] = []
+        for index, part in enumerate(parts):
+            if index in skip and index in self.slots:
+                merged.append(list(self.slots[index][2]))
+            else:
+                lines = fresh[index] if index < len(fresh) else []
+                self.slots[index] = (part.size, thumbs[index], list(lines), now)
+                merged.append(lines)
+        return merged
 
 
 def enhance(part: Image.Image, scale: float = 1.) -> Image.Image:
@@ -31,10 +91,14 @@ def read_lines(proc,region: Image.Image) -> list[str]:
     return [row['text'] for row in rows]
 
 
-def recognize(proc,parts) -> list[list[str]]:
+def recognize(proc,parts,skip: set[int] | None = None) -> list[list[str]]:
     # Windows 在大面积留白处可能把行框上移。各区分开读，防止首行被分错区。
+    skipped = skip or ()
     lines = []
     for index,part in enumerate(parts):
+        if index in skipped:
+            lines.append([])
+            continue
         region = enhance(part,1.6 if index>=2 else 1.)
         text = read_lines(proc,region)
         # 缩放后的细字有时只剩一个“启”。仅在交互栏出现残字时重读同一帧。
@@ -50,7 +114,7 @@ OCR_SCRIPT = ROOT / 'read_tasks.ps1'
 
 
 class Reader:
-    def __init__(self, preferred: str = 'ONNX'):
+    def __init__(self, preferred: str = 'Windows'):
         self.preferred = preferred
         self.jobs = queue.Queue()
         self.results = queue.Queue()
@@ -58,7 +122,13 @@ class Reader:
         self.failed = self.closed = False
         self.busy = True
         self.engine = ''
+        self.cache = RegionCache()
+        self._cache_epoch = 0
+        self.stats = {'frames': 0, 'regions': 0, 'skipped': 0, 'ms_total': 0.0}
         threading.Thread(target=self.run,daemon=True).start()
+
+    def clear_cache(self) -> None:
+        self._cache_epoch += 1
 
     def _watch(self, proc, stop):
         # readline 在 Windows 管道上没有超时。只终止由本 Reader 启动的子进程。
@@ -82,6 +152,7 @@ class Reader:
                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                               creationflags=subprocess.CREATE_NO_WINDOW) as proc:
             self.proc = proc
+            disable_power_throttling(getattr(proc,'_handle',None))
             self.deadline = time.monotonic()+4
             threading.Thread(target=self._watch,args=(proc,stop),daemon=True).start()
             try:
@@ -91,10 +162,12 @@ class Reader:
                     raise RuntimeError('Windows OCR unavailable')
                 self.deadline = 0.
                 self.engine = 'Windows'
-                def read(parts):
+                def read(parts,skip):
+                    if len(skip)==len(parts):
+                        return [[] for _ in parts]
                     self.deadline = time.monotonic()+1.4
                     try:
-                        return recognize(proc,parts)
+                        return recognize(proc,parts,skip)
                     finally:
                         self.deadline = 0.
                 self._process(read)
@@ -104,6 +177,8 @@ class Reader:
                 self.proc = None
 
     def _process(self,read):
+        self.cache.clear()
+        seen_epoch = self._cache_epoch
         while not self.closed:
             if self.pending is None:
                 self.busy = False
@@ -111,7 +186,17 @@ class Reader:
             if self.pending is None or self.closed:
                 break
             parts,meta = self.pending
-            lines = read(parts)
+            if seen_epoch != self._cache_epoch:
+                self.cache.clear()
+                seen_epoch = self._cache_epoch
+            started = time.monotonic()
+            skip, thumbs = self.cache.check(parts, started)
+            fresh = read(parts, skip)
+            lines = self.cache.merge(parts, fresh, skip, thumbs, time.monotonic())
+            self.stats['frames'] += 1
+            self.stats['regions'] += len(parts)
+            self.stats['skipped'] += len(skip)
+            self.stats['ms_total'] += (time.monotonic() - started) * 1000
             self.pending = None
             del parts
             if not self.closed:
@@ -124,6 +209,7 @@ class Reader:
         self._process(offline.recognize)
 
     def run(self):
+        disable_power_throttling()
         self.pending = None
         order = (self._offline,self._windows) if self.preferred=='ONNX' else (self._windows,self._offline)
         try:

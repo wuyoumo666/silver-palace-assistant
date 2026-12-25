@@ -1,4 +1,4 @@
-"""离线识别水平 HUD 文字。只在 Windows OCR 不可用时载入模型。"""
+"""离线识别水平 HUD 文字。"""
 from pathlib import Path
 import re
 
@@ -36,7 +36,6 @@ class OfflineOCR:
         opt = ort.SessionOptions()
         opt.intra_op_num_threads = 2
         opt.inter_op_num_threads = 1
-        opt.enable_cpu_mem_arena = False
         opt.add_session_config_entry('session.intra_op.allow_spinning','0')
         def session(kind):
             model = directory/f'ch_PP-OCRv4_{kind}_infer.onnx'
@@ -47,20 +46,44 @@ class OfflineOCR:
         self.chars = ['',*alphabet,' ']
         if len(self.chars)!=self.rec.get_outputs()[0].shape[-1]:
             raise ValueError('识别模型字典不匹配')
+        self._warmup()
+
+    def _warmup(self) -> None:
+        # 启动时用最小空张量预热，避免游戏前台首帧因内存池与算子冷启动超时。
+        try:
+            self.det.run(None,{self.det.get_inputs()[0].name:np.zeros((1,3,32,32),dtype=np.float32)})
+            self.rec.run(None,{self.rec.get_inputs()[0].name:np.zeros((1,3,48,96),dtype=np.float32)})
+        except Exception:
+            pass
 
     def detect(self, parts):
         # 将各区拼成同一张检测图，留白隔开，检测后按原区域拆回。
         canvas = Image.new('L',(768,512),255)
         boxes = []
         for part,(x,y) in zip(parts,((8,8),(8,253),(528,8),(528,339))):
+            if part is None:
+                boxes.append(None)
+                continue
             image = part.resize((round(part.width*.65),round(part.height*.65)))
             canvas.paste(image,(x,y))
             boxes.append((x,y,x+image.width,y+image.height))
-        data = np.asarray(canvas,dtype=np.float32)/255
+        # 只裁掉拼图外侧的留白。按检测网络的步长对齐，原图文字大小和行坐标不变。
+        area = canvas.point([255]*245+[0]*11).getbbox()
+        if not area:
+            return
+        left,top,right,bottom = area
+        x0,y0 = max(0,(left-32)//32*32),max(0,(top-32)//32*32)
+        x1,y1 = min(canvas.width,(right+63)//32*32),min(canvas.height,(bottom+63)//32*32)
+        data = np.asarray(canvas.crop((x0,y0,x1,y1)),dtype=np.float32)/255
         rgb = np.stack([(data-m)/s for m,s in zip((.485,.456,.406),(.229,.224,.225))])
         pred = self.det.run(None,{self.det.get_inputs()[0].name:rgb[None]})[0][0,0]
-        for i,(x,y,right,bottom) in enumerate(boxes):
-            for line in lines(pred[y:bottom,x:right],parts[i]):
+        mask = np.zeros((canvas.height,canvas.width),dtype=pred.dtype)
+        mask[y0:y1,x0:x1] = pred
+        for i,box in enumerate(boxes):
+            if box is None:
+                continue
+            x,y,right,bottom = box
+            for line in lines(mask[y:bottom,x:right],parts[i]):
                 yield i,line
 
     def decode(self, scores: np.ndarray) -> str:
@@ -71,10 +94,13 @@ class OfflineOCR:
             return ''
         return ''.join(self.chars[n] for n in ids[keep]).strip()
 
-    def recognize(self, parts: list[Image.Image]) -> list[list[str]]:
+    def recognize(self, parts: list[Image.Image], skip: set[int] | None = None) -> list[list[str]]:
         from task_reader import enhance
-        regions = [enhance(p) for p in parts]
+        skipped = skip or ()
+        regions = [None if (i in skipped or len(set(p.getextrema()))==1) else enhance(p) for i,p in enumerate(parts)]
         result = [[] for _ in parts]
+        if not any(regions):
+            return result
         crops = list(self.detect(regions))
         for offset in range(0,min(len(crops),24),6):
             batch = crops[offset:offset+6]

@@ -45,6 +45,49 @@ def capture_problem(frame: Image.Image) -> str:
     return ''
 
 
+def hdr_enabled() -> bool | None:
+    """通过 Windows DisplayConfig 查询当前活动显示器是否开启了 HDR。"""
+    try:
+        user32 = ctypes.windll.user32
+        paths_count, modes_count = ctypes.c_uint32(), ctypes.c_uint32()
+        if user32.GetDisplayConfigBufferSizes(2, ctypes.byref(paths_count), ctypes.byref(modes_count)) != 0:
+            return None
+        if paths_count.value == 0:
+            return False
+        paths = (ctypes.c_ubyte * (72 * paths_count.value))()
+        modes = (ctypes.c_ubyte * (64 * max(1, modes_count.value)))()
+        if user32.QueryDisplayConfig(2, ctypes.byref(paths_count), paths, ctypes.byref(modes_count), modes, None) != 0:
+            return None
+
+        class _ColorInfo(ctypes.Structure):
+            _fields_ = [
+                ('type', ctypes.c_uint32),
+                ('size', ctypes.c_uint32),
+                ('adapter_low', ctypes.c_uint32),
+                ('adapter_high', ctypes.c_int32),
+                ('target_id', ctypes.c_uint32),
+                ('value', ctypes.c_uint32),
+                ('encoding', ctypes.c_uint32),
+                ('bits', ctypes.c_uint32),
+            ]
+
+        raw = bytes(paths)
+        checked = False
+        for i in range(paths_count.value):
+            off = i * 72 + 20
+            adapter_low = int.from_bytes(raw[off:off+4], 'little')
+            adapter_high = int.from_bytes(raw[off+4:off+8], 'little', signed=True)
+            target_id = int.from_bytes(raw[off+8:off+12], 'little')
+            info = _ColorInfo(9, ctypes.sizeof(_ColorInfo), adapter_low, adapter_high, target_id, 0, 0, 0)
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(info)) == 0:
+                checked = True
+                if info.value & 2:
+                    return True
+        return False if checked else None
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
 def rim_score(frame: Image.Image) -> float:
     # 只比较半径 81 的金边与内沿。外侧是变化的街景，遇到天空时比金边还亮。
     gray = frame.convert('L')

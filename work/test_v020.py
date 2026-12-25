@@ -155,8 +155,25 @@ def offline(kind):
 
 
 def default_engine():
+    # 默认优先 Windows 识别，避免游戏前台时 CPU 版 ONNX 抢占导致超时。
+    rd = Reader()
+    try:
+        wait(lambda:not rd.busy or rd.failed)
+        assert rd.engine=='Windows' and rd.proc and not rd.failed
+        rd.submit(next(frames())[0],123)
+        rows,meta = rd.results.get(timeout=8)
+        prompt = clean(''.join(rows[3]))
+        assert meta==123 and prompt in ('开启宝箱','开启主箱'),rows
+        assert clean(''.join(rows[0]))=='市民差事开箱快乐观察四份快递包裹',rows
+        if Path('outputs/chests.json').exists():
+            from task_tracker import CHEST_ACTION
+            assert CHEST_ACTION.fullmatch(prompt)
+    finally:
+        rd.close()
+    # 预先导入 ONNX，避免第三方库首次探测环境时触发 subprocess.Popen 干扰断言。
+    import onnxruntime  # noqa: F401
     with patch('task_reader.subprocess.Popen',side_effect=AssertionError('unnecessary PowerShell')) as ps:
-        rd = Reader()
+        rd = Reader('ONNX')
         try:
             wait(lambda:not rd.busy or rd.failed)
             assert rd.engine=='ONNX' and not rd.failed
@@ -170,21 +187,13 @@ def default_engine():
         finally:
             rd.close()
     with patch('offline_ocr.OfflineOCR',side_effect=OSError('model missing')):
-        rd = Reader()
+        rd = Reader('ONNX')
         try:
             wait(lambda:not rd.busy or rd.failed)
             assert rd.engine=='Windows' and rd.proc and not rd.failed
-            rd.submit(next(frames())[0],123)
-            rows,meta = rd.results.get(timeout=8)
-            prompt = clean(''.join(rows[3]))
-            assert meta==123 and prompt in ('开启宝箱','开启主箱'),rows
-            assert clean(''.join(rows[0]))=='市民差事开箱快乐观察四份快递包裹',rows
-            if Path('outputs/chests.json').exists():
-                from task_tracker import CHEST_ACTION
-                assert CHEST_ACTION.fullmatch(prompt)
         finally:
             rd.close()
-    print('PASS default ONNX without PowerShell, all reward rows, missing model fallback')
+    print('PASS default Windows OCR, explicit ONNX without PowerShell, all reward rows, missing model fallback')
 
 
 def switch_engine():
@@ -194,9 +203,9 @@ def switch_engine():
         r.ui.expanded = True
         r.ui.settings()
         r.render()
-        assert r.pad.ocr=='ONNX'
+        assert r.pad.ocr=='Windows'
         before = r.pad.bindings.copy()
-        for choice in ('Windows','ONNX'):
+        for choice in ('ONNX','Windows'):
             r.reader = old = Reader(r.pad.ocr)
             wait(lambda:not old.busy or old.failed)
             assert not old.failed and old.engine==r.pad.ocr

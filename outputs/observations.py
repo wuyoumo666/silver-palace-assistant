@@ -6,6 +6,10 @@ import numpy as np
 from PIL import Image, ImageFilter
 from locator import ROOT, Fix, RADIUS, nearby
 
+# 地图坐标单位。能在远处看见一只图标，不代表所有箱子在该距离都已显示。
+MIN_PASS_DIST, MAX_PASS_DIST = 10, 19.5
+PASS_APPROACH_DIST = 26
+
 HAS_TEMPLATES = all((ROOT/file).is_file() for file in ('chest.png','prompt.png','reward.png','reward_digits.json'))
 tip = None
 if HAS_TEMPLATES:
@@ -235,12 +239,21 @@ def icon_match(crop: np.ndarray) -> float:
     return float(score.max())
 
 
-def clear_ground(patch: np.ndarray, base: np.ndarray) -> bool:
-    # 空位必须看得到原来的路面或屋顶。被箭头、任务图标等遮住时不作判断。
+def clear_ground(patch: np.ndarray, base: np.ndarray, mask: np.ndarray | None = None) -> bool:
+    # 空位必须看得到原来的路面或屋顶。扣除小幅整体亮度偏移以兼容昼夜/光影变化，被箭头或图标遮挡时不作判断。
     center = patch[9:26, 9:26]
     views = np.lib.stride_tricks.sliding_window_view(base, center.shape)
-    diff = abs(views - center)
-    return bool(((diff.mean((-2,-1)) < 13) & ((diff > 38).mean((-2,-1)) < .055)).any())
+    delta = views - center
+    if mask is None:
+        bias = np.clip(np.median(delta, axis=(-2, -1), keepdims=True), -16, 16)
+        diff = np.abs(delta - bias)
+        return bool(((diff.mean((-2, -1)) < 13) & ((diff > 38).mean((-2, -1)) < .055)).any())
+    if int(mask.sum()) < 188:
+        return False
+    masked = delta[:, :, mask]
+    bias = np.clip(np.median(masked, axis=-1, keepdims=True), -16, 16)
+    diff = np.abs(masked - bias)
+    return bool(((diff.mean(-1) < 13) & ((diff > 38).mean(-1) < .055)).any())
 
 
 # 小地图中央约 13 像素会被角色箭头遮住，不能用这部分判断宝箱消失。
@@ -257,12 +270,23 @@ def exposed_ground(diff: np.ndarray, dx: float, dy: float) -> bool:
 
 
 @dataclass
+class PassEvidence:
+    start: float
+    last: float
+    origin: Fix
+    positions: set[tuple[int,int]]
+    misses: int = 0
+
+
+@dataclass
 class Evidence:
     start: float
     last: float
     frames: int = 1
     origin: Fix | None = None
     reviewed: bool = False
+    last_xy: tuple[int, int] | None = None
+    still_frames: int = 1
 
 
 class Observer:
@@ -272,6 +296,12 @@ class Observer:
         self.city = city.convert('L')
         self.points = points
         self.empty: dict[int, Evidence] = {}
+        self.pass_clear: dict[int, PassEvidence] = {}
+        self.pass_position: Fix | None = None
+        self.clear_tiles: dict[int,float] = {}
+        self.seen_boxes: set[int] = set()
+        self.suspected_boxes: set[int] = set()
+        self.settled: set[int] = set()
         self.visit: int | None = None
         self.away: dict[int,bool] = {}
         self.recovered: set[int] = set()
@@ -338,7 +368,6 @@ class Observer:
             return None
         num = hits[0]
         self.pending = self.active = None
-        self.opened_at[num] = time.monotonic()
         return num
 
     def classify(self, im: Image.Image, fix: Fix, dx: float, dy: float) -> str:
@@ -349,21 +378,34 @@ class Observer:
         score = icon_score(patch)
         if score > .73:
             return 'box'
-        if score > .58 or not 13 <= math.hypot(dx,dy) <= 17.5:
+        if score > .58:
+            return 'maybe'
+        dist = math.hypot(dx,dy)
+        if not MIN_PASS_DIST <= dist <= PASS_APPROACH_DIST:
             return 'unknown'
         tile = self.city.crop((fix.x-54, fix.y-54, fix.x+54, fix.y+54))
         aligned = tile.resize((160,160)).rotate(-fix.angle, Image.Resampling.BILINEAR)
         pos = (x-28, y-28, x-3, y-3)
         base = np.asarray(aligned.crop(pos), np.float32)
-        return 'clear' if clear_ground(patch, base) else 'unknown'
+        mask = None
+        if dist < 13:
+            # 10~13 单位贴近中央箭头，排除半径 13px 内的角色箭头像素后再比对路面。
+            gy, gx = np.ogrid[y-8:y+9, x-8:x+9]
+            mask = np.hypot(gx - 95.5, gy - 95.5) > 13
+        if not clear_ground(patch, base, mask):
+            return 'unknown'
+        # 外圈只给途中延后积累证据，不放宽原有停步推测的范围。
+        return 'clear' if dist<=17.5 else 'approach'
 
     def ground_error(self, im: Image.Image, fix: Fix) -> np.ndarray:
-        # 先用箭头外侧的整块地图对齐，再在同一对齐结果下逐箱核对。
+        # 先用箭头外侧的整块地图对齐，扣除小幅整体亮度偏移后再逐箱核对。
         tile = self.city.crop((fix.x-54,fix.y-54,fix.x+54,fix.y+54))
         aligned = tile.resize((160,160)).rotate(-fix.angle,Image.Resampling.BILINEAR)
         base = np.asarray(aligned.crop((45,45,115,115)),np.float32)
         patch = np.asarray(im.crop((64,64,128,128)).convert('L'),np.float32)
-        errors = abs(np.lib.stride_tricks.sliding_window_view(base,patch.shape)-patch)
+        delta = np.lib.stride_tricks.sliding_window_view(base,patch.shape)-patch
+        bias = np.clip(np.median(delta[:,:,EXPOSED],axis=-1), -16, 16)
+        errors = np.abs(delta - bias[:,:,None,None])
         scores = np.minimum(errors[:,:,EXPOSED],40).mean(axis=-1)
         return errors[np.unravel_index(scores.argmin(),scores.shape)]
 
@@ -394,10 +436,45 @@ class Observer:
                 result.append(n)
                 self.group_clear.pop(n)
 
+    def pass_by(self, fix: Fix, clear: dict[int,float], now: float) -> set[int]:
+        previous = self.pass_position
+        self.pass_position = fix
+        if previous and math.hypot(fix.x-previous.x,fix.y-previous.y)>12:
+            self.pass_clear.clear()
+            return set()
+        # 允许单帧路面抖动或弱匹配跳过，但看到疑似图标、连续遮挡或超时立即清零。
+        prior,self.pass_clear = self.pass_clear,{}
+        empty = set()
+        for n,e in prior.items():
+            if n in clear or n in self.seen_boxes or n in self.suspected_boxes:
+                continue
+            if e.misses < 1 and 0<=now-e.last<=.75 and now-e.start<=3.2:
+                e.misses += 1
+                self.pass_clear[n] = e
+        for n,dist in clear.items():
+            e = prior.get(n)
+            if not e or not 0<=now-e.last<=.75 or now-e.start>3.2:
+                self.pass_clear[n] = PassEvidence(now,now,fix,{(fix.x,fix.y)})
+                continue
+            self.pass_clear[n] = e
+            # 慢走时连续几帧可能落在同一整数坐标。续接时间，但不重复计位置。
+            e.last = now
+            e.misses = 0
+            e.positions.add((fix.x,fix.y))
+            if (dist<=MAX_PASS_DIST and len(e.positions)>=4 and now-e.start>=.44
+                    and math.hypot(fix.x-e.origin.x,fix.y-e.origin.y)>=3):
+                empty.add(n)
+                del self.pass_clear[n]
+        return empty
+
     def update(self, im: Image.Image, fix: Fix, ignored: set[int],
                hidden: list[int], prompt: Image.Image | None = None) -> list[int]:
         now = time.monotonic()
         result = hidden.copy()
+        self.seen_boxes.clear()
+        self.suspected_boxes.clear()
+        self.settled.clear()
+        self.clear_tiles.clear()
         self.visit = None
         self.group_blocked = False
         if not HAS_VISION or fix.score < .50:
@@ -421,28 +498,44 @@ class Observer:
                 break
             state = self.classify(im, fix, dx, dy)
             if state == 'box':
+                self.seen_boxes.add(num)
                 self.away.pop(num,None)
                 self.visible[num] = now
                 if num in result and now-self.opened_at.get(num,-100)>4:
                     result.remove(num)
-            if (state != 'clear' or fix.score<.65 or has_prompt or self.awaiting_reward()
+            elif state == 'maybe':
+                self.suspected_boxes.add(num)
+            if (state not in ('clear','approach') or fix.score<.65 or has_prompt or self.awaiting_reward()
                     or now - self.visible.get(num, -100) < 4):
                 self.empty.pop(num, None)
+                continue
+            if num not in result:
+                self.clear_tiles[num] = dist
+            if state=='approach':
+                self.empty.pop(num,None)
                 continue
             if num in result:
                 continue
             e = self.empty.get(num)
+            xy = (fix.x, fix.y)
             if (not e or now-e.last>.4 or math.hypot(fix.x-e.origin.x,fix.y-e.origin.y)>2):
-                self.empty[num] = Evidence(now, now, origin=fix)
+                self.empty[num] = Evidence(now, now, origin=fix, last_xy=xy)
                 continue
             e.frames += 1
             e.last = now
+            if xy == e.last_xy:
+                e.still_frames += 1
+            else:
+                e.last_xy = xy
+                e.still_frames = 1
             # 两次短停只对附近没有其他箱子的点生效，每次都要重新核对实景。
             if (not e.reviewed and e.frames>=5 and now-e.start>=.6 and num not in self.recovered
                     and (len(local)==1 or local[1][0]>35) and self.away.get(num) is not False):
                 self.visit = num
                 e.reviewed = True
             if e.frames >= 6 and now - e.start >= 1.2:
+                if e.still_frames >= 4:
+                    self.settled.add(num)
                 result.append(num)
                 self.empty.pop(num)
         group = [row for row in boxes if row[0]<=10]
@@ -461,6 +554,8 @@ class Observer:
         # 已收邻箱仍须参与排除，不能把它的奖励分配给唯一未收的箱子。
         has_prompt = bool(close and prompt is not None and self.sees_prompt(prompt))
         if has_prompt:
+            self.seen_boxes.update(ids)
+            self.pass_clear.clear()
             for n in ids:
                 self.away.pop(n,None)
         if has_prompt and fix.score>=.60 and any(n not in ignored for n in ids):
@@ -481,7 +576,7 @@ class Observer:
 
     def arm(self, num: int, now: float, ids: tuple[int,...] = ()):
         ids = ids or (num,)
-        if self.awaiting_reward():
+        if self.awaiting_reward() and set(ids).intersection(self.candidates):
             ids = tuple(sorted(set(self.candidates).union(ids)))
         else:
             self.reward_visible = False

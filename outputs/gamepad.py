@@ -83,7 +83,7 @@ class Controls:
         self.keys = DEFAULT.copy()
         self.bindings = {kind:dict.fromkeys(ACTIONS,0) for kind in ('键盘','鼠标')}
         self.desktop = True
-        self.ocr = 'ONNX'
+        self.ocr = 'Windows'
         self.chests = self.region = True
         self.theme = 'dark'
         self.position: tuple[float,float] | str | None = None
@@ -105,8 +105,8 @@ class Controls:
             if (keys.keys()==ACTIONS.keys() and
                     all(m==0 or valid(m) for m in keys.values())):
                 self.keys = keys
-            if data.get('ocr')=='Windows':
-                self.ocr = 'Windows'
+            if data.get('ocr') in ('ONNX','Windows'):
+                self.ocr = data['ocr']
             self.desktop = data.get('desktop') is not False
             self.chests = data.get('chests') is not False
             self.region = data.get('region') is not False

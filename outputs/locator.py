@@ -49,6 +49,22 @@ def detail(im: Image.Image) -> np.ndarray:
     return np.clip(np.asarray(im, np.float32) - np.asarray(blur, np.float32), -45, 45)
 
 
+def normalize_frame(frame: Image.Image) -> Image.Image:
+    low, high = frame.getextrema()
+    if high - low < 8:
+        return frame
+    arr = np.asarray(frame, np.float32)
+    # HDR 过曝发白时像素挤在高亮区，个别暗点可能让 extrema 跨度过大而跳过普通拉伸。
+    if float(np.median(arr)) >= 205:
+        p2, p98 = np.percentile(arr, (2, 98))
+        if p98 - p2 >= 8:
+            scaled = np.clip((arr - p2) / (p98 - p2), 0.0, 1.0)
+            return Image.fromarray(np.rint((scaled ** 1.35) * 255).astype(np.uint8), 'L')
+    if high - low < 144:
+        return ImageOps.autocontrast(frame, cutoff=1)
+    return frame
+
+
 def spectrum(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return np.fft.rfft2(arr), np.fft.rfft2(arr * arr)
 
@@ -127,11 +143,18 @@ class Locator:
     def search(self, image: Image.Image) -> Fix | None:
         frame = image.convert('L')
         angle = compass(frame)
+        norm = normalize_frame(frame)
         if angle is None:
-            return None
-        low, high = frame.getextrema()
-        if high - low < 144:
-            frame = ImageOps.autocontrast(frame, cutoff=1)
+            if norm is frame:
+                return None
+            # 仅对过曝发白图重试一次罗盘，避免把低对比度纯噪声放大成假方向。
+            low, high = frame.getextrema()
+            if high - low < 16 or float(np.median(np.asarray(frame, np.float32))) < 205:
+                return None
+            angle = compass(norm)
+            if angle is None:
+                return None
+        frame = norm
         angles = [angle + i * 90 for i in range(4)]
         if self.last:
             prev = self.last

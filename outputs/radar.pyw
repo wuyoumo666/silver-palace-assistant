@@ -8,7 +8,7 @@ sys.dont_write_bytecode = True
 
 try:
     from capture import (capture, capture_problem, game, game_window, gui, task_regions,
-                         hud_bounds, screenshot_maps, chest_scene)
+                         hud_bounds, screenshot_maps, chest_scene, hdr_enabled)
 except ImportError as exc:
     if __name__ == '__main__':
         from tkinter import messagebox
@@ -57,7 +57,7 @@ if __name__ == '__main__' and BASE == LIBRARY:
             sys.exit()
     (DATA_DIR / 'library-user').mkdir(exist_ok=True)
 
-from diagnostics import RecognitionLog
+from diagnostics import RecognitionLog, build_diagnosis, export_diagnosis
 from task_reader import Reader
 from task_tracker import Tracker
 import tkinter as tk
@@ -145,6 +145,25 @@ class Radar:
         self.bad_count = 0
         self.diagnostics = RecognitionLog(SAVE.with_name('recognition.log'))
         self.tracker = Tracker(self.plan.spots,self.report)
+        self.deferred_path = SAVE.with_name('deferred.json')
+        self.deferred = self.plan.deferred
+        self.deferred_head: int | None = None
+        if self.deferred_path.is_file():
+            saved = set(json.loads(self.deferred_path.read_text('utf8')))
+            self.deferred.update(n for n in saved if n in self.tracker.chests and self.can_defer(n))
+            if saved!=self.deferred:
+                self.save_deferred()
+        self.filter_path = SAVE.with_name('filters.json')
+        if self.filter_path.is_file():
+            try:
+                saved_filters = json.loads(self.filter_path.read_text('utf8'))
+                if isinstance(saved_filters, list):
+                    valid = {k for k in saved_filters if k in self.plan.categories}
+                    if valid:
+                        self.plan.selected = valid
+            except (OSError, ValueError, TypeError):
+                pass
+        self._last_backup = 0.0
         self.next_scan = 0.
         self.scan_session = 0
         self.last_frame = None
@@ -206,6 +225,86 @@ class Radar:
             os.startfile(DATA_DIR)
         except OSError:
             messagebox.showerror('无法打开文件夹',str(DATA_DIR),parent=self.root)
+
+    def save_filters(self) -> None:
+        try:
+            ordered = [k for k in self.plan.categories if k in self.plan.selected]
+            tmp = self.filter_path.with_suffix('.tmp')
+            tmp.write_text(json.dumps(ordered, ensure_ascii=False), 'utf8')
+            tmp.replace(self.filter_path)
+        except OSError:
+            pass
+
+    @property
+    def backup_dir(self) -> Path:
+        return SAVE.parent / 'backups'
+
+    def backup_progress(self, force: bool = False) -> None:
+        if not SAVE.is_file():
+            return
+        now = time.monotonic()
+        if not force and self._last_backup and now - self._last_backup < 600:
+            return
+        try:
+            self.backup_dir.mkdir(exist_ok=True)
+            stamp = time.strftime('progress_%Y%m%d_%H%M%S')
+            target = self.backup_dir / f'{stamp}.json'
+            suffix = 1
+            while target.exists():
+                target = self.backup_dir / f'{stamp}_{suffix}.json'
+                suffix += 1
+            target.write_bytes(SAVE.read_bytes())
+            self._last_backup = now
+            files = sorted(self.backup_dir.glob('progress_*.json'), key=lambda p: (p.stat().st_mtime_ns, p.name))
+            for stale in files[:-10]:
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def build_diagnosis_text(self) -> str:
+        backups = len(list(self.backup_dir.glob('progress_*.json'))) if self.backup_dir.is_dir() else 0
+        reader = self.reader
+        info = {
+            'mode': '免安装版' if FROZEN else '源码运行',
+            'screen': f'{self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}',
+            'hdr': hdr_enabled(),
+            'map_source': 'Gucia Library 导入版' if BASE == LIBRARY else '本机整合版',
+            'total_spots': len(self.plan.spots),
+            'has_templates': HAS_TEMPLATES,
+            'ocr_preferred': self.pad.ocr,
+            'ocr_engine': getattr(reader, 'engine', '') or self.last_engine,
+            'ocr_failed': bool(reader and getattr(reader, 'failed', False)),
+            'ocr_stats': getattr(reader, 'stats', None),
+            'bad_frame': self.bad_frame,
+            'done': len(self.done),
+            'inferred': len(self.inferred),
+            'deferred': len(self.deferred),
+            'backups': backups,
+            'recent_logs': self.diagnostics.tail(30),
+        }
+        return build_diagnosis(info)
+
+    def export_diagnosis(self) -> None:
+        text = self.build_diagnosis_text()
+        out = SAVE.with_name('diagnosis_summary.txt')
+        try:
+            export_diagnosis(out, text)
+        except OSError as exc:
+            messagebox.showwarning('导出失败', str(exc), parent=self.root)
+            return
+        copied = False
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            copied = True
+        except tk.TclError:
+            pass
+        summary_lines = [line for line in text.splitlines() if line.startswith(('屏幕尺寸：', '文字识别：', '环境自检：'))]
+        tail = '\n\n已保存至 diagnosis_summary.txt' + ('，并已复制到剪贴板。' if copied else '。')
+        messagebox.showinfo('环境自检与诊断摘要', '\n'.join(summary_lines) + tail, parent=self.root)
 
     def update_map(self):
         from library_setup import prepare
@@ -411,6 +510,7 @@ class Radar:
         if num in self.done:
             return
         if num in self.tracker.chests:
+            self.tracker.prompts.pop(num,None)
             self.tracker.recent = None
             self.tracker.chest = self.tracker.watch = None
             self.tracker.parts.clear()
@@ -440,6 +540,7 @@ class Radar:
             self.book.complete(num)
 
     def choose(self, num: int):
+        self.release_deferred({num},'手动指定目标')
         if num in QUESTS:
             self.book.show(num)
         else:
@@ -489,6 +590,8 @@ class Radar:
         self.atlas.reference = None
         if 'observer' in vars(self):
             self.observer.pending = self.observer.active = None
+            self.observer.pass_clear.clear()
+            self.observer.pass_position = None
             self.observer.empty.clear()
             self.observer.group_clear.clear()
             self.observer.group_origin = None
@@ -573,6 +676,7 @@ class Radar:
                         tmp.replace(self.extra_path)
                         self.extra.update(kept)
                     if new:
+                        self.backup_progress(force=True)
                         self.save(self.done+new)
                     self.plan.route.clear()
             else:
@@ -589,6 +693,12 @@ class Radar:
     def save(self, items: list[int], inferred=False, source:str=''):
         old = self.inferred if inferred else self.done
         changed = set(old)^set(items)
+        if not inferred and changed and SAVE.is_file():
+            removed = set(old) - set(items)
+            if removed or len(changed) >= 2:
+                self.backup_progress(force=True)
+            elif len(old) >= 5:
+                self.backup_progress(force=False)
         path = AUTO if inferred else SAVE
         tmp = path.with_suffix('.tmp')
         tmp.write_text(json.dumps(items), 'utf8')
@@ -604,6 +714,7 @@ class Radar:
                 self.legacy_quests = False
             if set(items).intersection(self.inferred):
                 self.save([i for i in self.inferred if i not in items], True)
+        self.release_deferred({n for n in self.deferred if not self.can_defer(n)},'进度变化')
         history = [row for row in self.history if row[0] not in changed]
         if source:
             history.extend([n,source,time.strftime('%m-%d %H:%M')] for n in items if n in changed)
@@ -683,10 +794,85 @@ class Radar:
         if not (self.tracker.chest and obs and obs.awaiting_reward()):
             return
         ids,start = self.tracker.chest
+        if not set(ids).intersection(obs.candidates):
+            return
         # 位置在两帧间略有偏移时，两个通道都要排除对方看到的邻箱。
         candidates = tuple(sorted(set(ids).union(obs.candidates)))
         obs.candidates = candidates
         self.tracker.chest = candidates,start
+
+    def can_defer(self,n: int) -> bool:
+        mechanism = self.plan.mechanisms.get(n)
+        return (n not in self.done and n not in self.inferred and n not in self.keep
+                and (mechanism is None or mechanism in self.done))
+
+    def save_deferred(self) -> None:
+        tmp = self.deferred_path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(sorted(self.deferred)),'utf8')
+        tmp.replace(self.deferred_path)
+        self.last_drawn = None
+
+    def release_deferred(self,ids: set[int],reason: str) -> None:
+        restored = self.deferred.intersection(ids)
+        if not restored:
+            return
+        self.deferred.difference_update(restored)
+        self.save_deferred()
+        self.diagnostics('恢复延后：'+reason,*sorted(restored))
+
+    def clear_deferred(self) -> None:
+        self.release_deferred(self.deferred,'手动清空')
+        self.plan.route.clear()
+        if 'observer' in vars(self):
+            self.observer.pass_clear.clear()
+
+    def has_active_chest_neighbor(self, n: int) -> bool:
+        s = self.tracker.chests[n]
+        return any(k != n and k not in self.done and k not in self.inferred
+                   and math.hypot(p.x - s.x, p.y - s.y) <= 12
+                   for k, p in self.tracker.chests.items())
+
+    def review_pass(self,image: Image.Image,local: list[tuple],stationary: bool) -> None:
+        obs = self.observer
+        now = time.monotonic()
+        if self.deferred and not stationary and self.fix.score>=.45:
+            # 远处或弱定位只准恢复，绝不用图标缺失判空。
+            for d,n,dx,dy,*_ in local:
+                if d>54:
+                    break
+                if n in self.deferred and (d>35 or self.fix.score<.50) and obs.classify(image,self.fix,dx,dy)=='box':
+                    obs.seen_boxes.add(n)
+        self.release_deferred(obs.seen_boxes,'再次看到图标或交互')
+        t = self.tracker
+        if (not self.live or self.under or not self.pad.chests or self.fix.score<.50
+                or obs.awaiting_reward() or t.lock or t.chest or (t.watch and t.watch.started is not None)
+                or now-t.last_loot<1.2):
+            obs.pass_clear.clear()
+            return
+        if stationary:
+            return
+        if self.fix.score<.65:
+            # 单帧定位偏弱不计入新位置，也容忍短暂抖动，不立刻清零已攒进度。
+            obs.pass_by(self.fix,{},now)
+            return
+        recent = t.recall(now,self.done)
+        clear = {n:d for n,d in obs.clear_tiles.items() if n not in self.deferred and self.can_defer(n)
+                 and n not in obs.recovered and n!=recent and n!=self.plan.pinned
+                 and not self.has_active_chest_neighbor(n)}
+        added = obs.pass_by(self.fix,clear,now)
+        if not added:
+            return
+        head = self.plan.route[0] if self.plan.route else None
+        if head in added:
+            self.deferred_head = head
+        self.deferred.update(added)
+        self.save_deferred()
+        self.report('延后：路过小地图未见图标',*sorted(added))
+        if head not in added and self.live and self.hud and self.play.mode!='隐藏' and not self.reward_active():
+            visible = [n for n in sorted(added) if self.plan.spots[n].category in self.plan.selected]
+            if visible:
+                code = INFO.get(visible[0],{}).get('id',str(visible[0]))
+                self.play.notify(f'顺路跳过空位 {code}' if len(visible)==1 else f'顺路跳过 {len(visible)} 处空位')
 
     def review_history(self,inferred: list[int],focus: int,visit: int | None) -> list[int]:
         obs = self.observer
@@ -698,6 +884,14 @@ class Radar:
         review = set(inferred)-prior
         if focus and visit and eligible(visit):
             review.add(visit)
+        # 慢走也可能在旧逻辑的两像素停步范围内停留一秒以上。但真正停稳看清空地时应允许确认疑似已开。
+        walking = {n for n in review if n not in obs.settled and
+                   (n in self.deferred or (n in obs.pass_clear and len(obs.pass_clear[n].positions)>=3))}
+        if walking:
+            inferred = [n for n in inferred if n not in walking]
+            review.difference_update(walking)
+            if visit in walking:
+                visit = None
         recent = self.tracker.recall(time.monotonic(),self.done)
         if recent in review:
             review.discard(recent)
@@ -730,6 +924,8 @@ class Radar:
 
     def observe(self, image: Image.Image, stationary: bool = False, focus: int = 0):
         previous = self.observer.pending
+        if not self.fix:
+            self.observer.pass_clear.clear()
         if self.fix:
             ignored = set(self.done)
             local = nearby(self.fix,self.points,set(),False)
@@ -737,6 +933,7 @@ class Radar:
                 return
             prompt = capture(True,True) if local and local[0][0]<=6 else None
             if stationary:
+                self.observer.seen_boxes.clear()
                 inferred = self.inferred.copy()
                 if prompt is not None and self.fix.score>=.50:
                     self.observer.watch_prompt(local,ignored,prompt,self.fix,time.monotonic(),inferred)
@@ -758,6 +955,7 @@ class Radar:
                         self.plan.route.clear()
                 self.save(inferred, True, '图标消失推测')
                 self.last_drawn = None
+            self.review_pass(image,local,stationary)
         self.check_reward(self.observer.pending != previous)
 
     def check_reward(self, prompt_visible: bool) -> None:
@@ -772,6 +970,8 @@ class Radar:
             self.observer.pending = self.observer.active = None
             return
         self.sync_candidates()
+        if prompt_visible:
+            self.tracker.note_candidates(self.observer.candidates,self.observer.pending[1])
         strip = capture(reward=True,wide=True)
         if strip is None:
             return
@@ -782,10 +982,11 @@ class Radar:
             self.tracker.remember(self.observer.candidates,time.monotonic(),self.done,prompt=True)
         if num is not None and num not in self.done:
             # 图像匹配和文字识别采用相同的相邻箱限制。
-            if (num in self.tracker.suppressed or not self.tracker.unique_chest(num,self.observer.candidates)
+            if (num in self.tracker.suppressed or not self.tracker.unique_chest(num,self.observer.candidates,time.monotonic())
                     or (len(self.observer.candidates)>1 and self.observer.tiers[num]!=1)):
                 self.report('未记：已撤销或无法区分相邻宝箱',*self.observer.candidates)
                 return
+            self.observer.opened_at[num] = time.monotonic()
             self.confirm(num,'开箱奖励')
             self.notice = '奖励已记'
             self.reward_until = time.monotonic() + 3
@@ -820,6 +1021,9 @@ class Radar:
 
     def reset_scan(self, reason='中断：切换窗口或识别状态'):
         self.scan_session += 1
+        self.deferred_head = None
+        if self.reader and hasattr(self.reader, 'clear_cache'):
+            self.reader.clear_cache()
         self.tracker.cancel_chest(reason)
         self.tracker.cancel_lock(reason)
         self.tracker.reset()
@@ -827,6 +1031,8 @@ class Radar:
             if self.observer.pending:
                 self.report(reason,*self.observer.candidates)
             self.observer.active = self.observer.pending = None
+            self.observer.pass_clear.clear()
+            self.observer.pass_position = None
             self.observer.empty.clear()
             self.observer.group_clear.clear()
             self.observer.group_origin = None
@@ -846,7 +1052,16 @@ class Radar:
             elif gui.GetForegroundWindow()!=window:
                 self.report('丢弃：游戏已切出')
             elif now-at>=1.5:
-                self.report('丢弃：文字识别耗时过长')
+                n = self.tracker.late_chest(regions,fix,at,now,tier) if self.pad.chests and not under and fix else None
+                if n is not None and n not in self.done:
+                    self.record_event(n,'开箱延迟奖励复核')
+                elif not under and fix and tier is None and self.tracker.street_watch:
+                    event = self.tracker.late_street(regions,fix,self.fix,at,now,set(self.done))
+                    if event:
+                        self.record_event(*event)
+                else:
+                    engine = getattr(reader,'engine','') or self.pad.ocr
+                    self.report(f'丢弃：文字识别耗时过长（{engine} {round((now-at)*1000)}ms）')
             else:
                 self.apply_text(regions,fix,under,at,tier,effect)
         engine = getattr(reader,'engine','')
@@ -893,14 +1108,18 @@ class Radar:
         prior = self.tracker.current,self.tracker.step
         self.sync_candidates()
         event = self.tracker.feed(regions,fix,under,at,set(self.done),tier,effect)
+        if self.tracker.chest:
+            self.release_deferred(set(self.tracker.chest[0]),'识别到开箱文字')
         if prior!=(self.tracker.current,self.tracker.step):
             self.last_drawn = None
         if event and (self.pad.chests or event[0] not in self.plan.chests):
-            n,source = event
-            self.notice = '奖励已记' if n in self.tracker.chests else self.plan.spots[n].category+'已记'
-            self.reward_until = time.monotonic()+3
-            self.confirm(n,source)
-            self.last_drawn = None
+            self.record_event(*event)
+
+    def record_event(self,n: int,source: str) -> None:
+        self.notice = '奖励已记' if n in self.tracker.chests else self.plan.spots[n].category+'已记'
+        self.reward_until = time.monotonic()+3
+        self.confirm(n,source)
+        self.last_drawn = None
 
     def remind_recovery(self,now: float):
         item = self.tracker.recent
@@ -916,6 +1135,20 @@ class Radar:
         self.play.notify(f'{key} · {tip}')
         self.last_drawn = None
 
+    def track_chests(self, image: Image.Image, focus: int, stationary: bool = False) -> None:
+        if self.under or not self.pad.chests:
+            return
+        now = time.monotonic()
+        self.tracker.record_position(self.fix,now)
+        if not HAS_TEMPLATES:
+            return
+        obs = self.observer
+        if obs.pending and self.tracker.crossed(obs.candidates,obs.pending[1],now):
+            self.report('未记：图像交互期间经过其他宝箱或锁箱',*obs.candidates)
+            obs.pending = obs.active = None
+            self.tracker.recent = None
+        self.observe(image,stationary,focus if not stationary else 0)
+
     def process_frame(self, image: Image.Image, focus: int) -> None:
         now = time.monotonic()
         frame = image.tobytes()
@@ -927,8 +1160,7 @@ class Radar:
                 self.observer.empty.clear()
                 self.observer.group_clear.clear()
                 self.observer.group_origin = None
-            if not self.under and self.pad.chests and HAS_TEMPLATES:
-                self.observe(image,stationary=True)
+            self.track_chests(image,focus,stationary=True)
             self.read_tasks(focus)
             return
         self.last_frame,self.frame_time = frame,now
@@ -939,8 +1171,8 @@ class Radar:
         self.status = '复核位置' if self.locator.candidate else '已定位' if self.fix else '未匹配'
         if self.under and self.fix:
             self.entry_fix = self.fix
-        elif not self.under and self.pad.chests and HAS_TEMPLATES:
-            self.observe(image,focus=focus)
+        else:
+            self.track_chests(image,focus)
         self.read_tasks(focus)
 
     def check_picture(self, image: Image.Image | None) -> None:
@@ -992,6 +1224,8 @@ class Radar:
         if self.status != '已定位' or self.under:
             if self.under or not self.observer.awaiting_reward():
                 self.observer.active = None
+            self.observer.pass_clear.clear()
+            self.observer.pass_position = None
             self.observer.empty.clear()
             self.observer.group_clear.clear()
             self.observer.group_origin = None
@@ -999,6 +1233,9 @@ class Radar:
         if self.under:
             self.tracker.cancel_chest('中断：切换地下')
             self.tracker.cancel_lock('中断：切换地下')
+            self.tracker.watch = None
+            self.tracker.positions.clear()
+            self.tracker.prompts.clear()
             self.observer.pending = None
             if self.fix is None and self.entry_fix:
                 self.fix,self.status = self.entry_fix,'入口参考'
@@ -1061,7 +1298,12 @@ class Radar:
             hidden.update(self.plan.chests)
         if self.filtering:
             hidden.update(self.inferred)
-        self.boxes = self.plan.targets(self.fix,hidden,self.under) if self.fix else []
+        self.boxes = self.plan.targets(self.fix,hidden,self.under,self.deferred_head) if self.fix else []
+        if self.deferred_head is not None:
+            if (self.boxes and self.boxes[0][1]!=self.deferred_head and self.deferred_head in self.deferred
+                    and self.live and self.hud and self.play.mode!='隐藏' and not self.reward_active()):
+                self.play.notify('未见图标，已先跳过')
+            self.deferred_head = None
         self.password = self.plan.password(self.fix,self.under,hidden) if self.fix else ''
         self.atlas.track()
         self.book.track()
@@ -1229,11 +1471,26 @@ class Radar:
         self.label(256,89,detail,11,'#f3d89c','e',True)
         self.ui.targets(self.describe)
 
+    def deferred_markers(self,view: View) -> None:
+        if not self.deferred or self.under or (self.live and not self.pad.chests):
+            return
+        for _,n,dx,dy,*_ in nearby(self.fix,self.points,self.plan.skipped,False):
+            if n not in self.deferred or self.plan.spots[n].category not in self.plan.selected:
+                continue
+            pos = view.project(dx,dy)
+            if pos and pos[1]>=104:
+                x,y = pos
+                if n not in self.plan.route:
+                    self.cv.create_oval(*map(self.p,(x-4,y-4,x+4,y+4)),outline=self.plan.spots[n].color,width=2)
+                self.ui.area(x-7,y-7,14,14,lambda num=n:self.choose(num),radius=7)
+
     def markers(self, view: View):
         pins, used = [], [(137,190)]
         dark_rim = '#111114'
         gold_pin = '#f0cc7c'
         silver_pin = '#f4f4f5'
+        self.deferred_markers(view)
+        self.pair_link(view)
         if self.plan.enabled and (self.overview or not self.walk):
             self.route_line(view)
         if self.walk:
@@ -1285,6 +1542,31 @@ class Radar:
             self.label(255,280,'地表参考',10,'#b4b4be','e')
         elif self.under:
             self.label(18,280,'地表投影 · 楼层未收录',10.5,'#b4b4be')
+
+    def pair_link(self, view: View) -> None:
+        if not self.boxes or not self.fix:
+            return
+        head = self.boxes[0][1]
+        partner = self.plan.mechanisms.get(head)
+        if partner is None:
+            partner = self.plan.rewards.get(head)
+        if partner is None or partner in self.done or partner not in self.plan.spots:
+            return
+        a, b = self.plan.spots[head], self.plan.spots[partner]
+        if a.underground != self.under or b.underground != self.under:
+            return
+        c, s = math.cos(math.radians(self.fix.angle)), math.sin(math.radians(self.fix.angle))
+        pts = []
+        for pt in (a, b):
+            dx, dy = pt.x - self.fix.x, pt.y - self.fix.y
+            pos = view.project(dx * c - dy * s, dx * s + dy * c)
+            if pos is None or pos[1] < 104:
+                return
+            pts.append(pos)
+        self.cv.create_line(*map(self.p, (*pts[0], *pts[1])), fill='#111114', width=self.p(3.6), dash=(4, 3))
+        self.cv.create_line(*map(self.p, (*pts[0], *pts[1])), fill='#e4abff', width=self.p(2), dash=(4, 3))
+        px, py = pts[1]
+        self.cv.create_oval(*map(self.p, (px - 5, py - 5, px + 5, py + 5)), outline='#e4abff', width=self.p(1.6))
 
     def route_line(self, view: View):
         previous = None
