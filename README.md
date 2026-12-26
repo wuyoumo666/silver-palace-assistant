@@ -81,10 +81,7 @@
 
 ## 三步开始寻宝
 
-> [!NOTE]
-> 上方展示的**新版毛玻璃一体化桌面端、多账号存档、采集倒计时、路线分享码与弹簧灵动岛**已落地当前源码主线，将随下个正式版（`v0.3.0`）打包进免安装版。想现在体验完整新界面，可直接参考底部[开发者指南](#开发者指南)从源码运行。
-
-1. **解压运行** — [下载寻宝雷达 v0.2.0 免安装版（Windows x64，70 MB）](https://github.com/wuyoumo666/silver-palace-assistant/releases/download/v0.2.0/SilverPalaceAssistant-v0.2.0-Windows-x64.zip)。将 ZIP 全部解压到普通目录，双击 `寻宝雷达.exe`（保留同目录的 `_internal` 文件夹）。
+1. **解压运行** — [下载寻宝雷达 v0.3.0 免安装版（Windows x64，68.5 MB）](https://github.com/wuyoumo666/silver-palace-assistant/releases/download/v0.3.0/SilverPalaceAssistant-v0.3.0-Windows-x64.zip)。将 ZIP 全部解压到普通目录，双击 `寻宝雷达.exe`（保留同目录的 `_internal` 文件夹；默认普通权限以便顺畅拖入地图 ZIP，若进游戏后键盘/鼠标侧键无响应，退出后双击同目录的 `以管理员身份启动寻宝雷达.cmd` 即可）。
 2. **准备并导入地图包** — 首次启动点击助手里的「前往 Gucia Library 发布页」，打开[原项目发布页](https://github.com/Mercynuonuo/gucia-library-map/releases/latest)后，点击页面开头的 **「离线玩家包 / Offline ZIP」**（或拉到页面底部 **Assets** 下载 **`Gucia-Library-v*-Web.zip`**，注意不要下载 `.apk` 或 `.sha256`）。下载完成后**无需解压**，切回助手点自动弹出的快捷导入，或直接把 **地图 ZIP 拖进助手窗口** 即可。
 3. **开启指路** — 启动游戏，阅读风险提示后点击「开启实时识别」，切回游戏露出左上角小地图即可开始。新用户默认键位：**`F8` 菜单 · `F7` 地图 · 长按 `F9` 标记已收**（老用户沿用原有键位）。
 
@@ -92,7 +89,7 @@
 
 > [!IMPORTANT]
 > **下载安全校验**
-> 个人发行包未做商业代码签名，若 Windows Defender 提示「已保护你的电脑」，请先核对来源与文件校验值。可用 7-Zip 的 `CRC SHA → SHA-256` 对照[此版本的校验值](https://github.com/wuyoumo666/silver-palace-assistant/releases/download/v0.2.0/SilverPalaceAssistant-v0.2.0-Windows-x64.zip.sha256.txt)。来源不明或哈希不符请勿运行。
+> 个人发行包未做商业代码签名，若 Windows Defender 提示「已保护你的电脑」，请先核对来源与文件校验值。可用 7-Zip 的 `CRC SHA → SHA-256` 对照[此版本的校验值](https://github.com/wuyoumo666/silver-palace-assistant/releases/download/v0.3.0/SilverPalaceAssistant-v0.3.0-Windows-x64.zip.sha256.txt)（`4244c08ba274e7cf14d4820c8a18f9593c786aa97986865d16ce3a16b0778a17`）。来源不明或哈希不符请勿运行。
 
 > [!WARNING]
 > **账号使用风险**
@@ -147,9 +144,9 @@
 
 - **更新助手或地图包**：从 [Releases 页面](https://github.com/wuyoumo666/silver-palace-assistant/releases) 获取新版，退出旧版后解压至新目录运行。更新地图请点「灵动岛与设置 / 更多设置 → 更新地图包」，将新版地图 ZIP 拖进窗口，原有进度与快捷键会自动保留。
 - **找不到地图包在哪里下载**：点开 [Gucia Library 发布页](https://github.com/Mercynuonuo/gucia-library-map/releases/latest) 后，直接点正文顶部的 **「离线玩家包 / Offline ZIP」**，或者往下翻到 **Assets** 折叠区下载 **`Gucia-Library-v*-Web.zip`**（约 196 MB，勿选 `.apk` 安卓包或 `.sha256` 校验文件）。也可在[原项目仓库主页](https://github.com/Mercynuonuo/gucia-library-map)点绿色 `Code → Download ZIP`。下完后切回助手会自动检测「下载」文件夹，或手动点「选择本地 ZIP / 已解压文件夹」导入。
-- **游戏内快捷键无响应（管理员权限隔离）**：若游戏以管理员身份运行，普通权限的助手会被 Windows UIPI 拦截热键。源码版请直接双击 [以管理员身份启动寻宝雷达.cmd](outputs/以管理员身份启动寻宝雷达.cmd)，免安装版请右键 `寻宝雷达.exe` 选择「以管理员身份运行」。
+- **游戏内快捷键无响应（管理员权限隔离）**：若游戏以管理员身份运行，普通权限的助手会被 Windows UIPI 拦截热键与鼠标侧键。免安装版和源码版均内置了 `以管理员身份启动寻宝雷达.cmd`（源码版在 [outputs/以管理员身份启动寻宝雷达.cmd](outputs/以管理员身份启动寻宝雷达.cmd)），退出后双击该脚本即可一键提权启动；平时保持普通启动可正常拖拽导入地图 ZIP。
 - **连续黑屏或 HDR 过曝发白**：请露出左上角小地图并尝试切换为「无边框全屏」。助手已对过曝小地图做了灰度拉伸补偿，并支持自动检测 Windows HDR 状态；若画面仍严重发白，建议临时关闭 Windows HDR 对照。
-- **看不到自动记录或前台卡顿**：游戏语言请设为简体中文。源码最新主线默认采用 **Windows 识别优先、内置离线 ONNX 自动兜底**（v0.2.0 发行包默认内置 ONNX 优先），均可在设置页一键切换并自动保存。若两种引擎都不可用，请确认发行包完整解压。
+- **看不到自动记录或前台卡顿**：游戏语言请设为简体中文。`v0.3.0` 及源码主线默认采用 **Windows 识别优先、内置离线 ONNX 自动兜底**，可在「灵动岛与设置」一键切换并自动保存。若两种引擎都不可用，请确认发行包完整解压。
 - **漏记、误记与自动备份**：助手无法追溯账号历史。在「记录与存档」核对点位编号，点「撤销恢复 / 找回」即可让误记目标重新出现。导入进度、删除记录或批量变更前，助手会自动在数据目录的 `backups/` 下滚动备份最近 10 份 `progress.json`。
 - **开完跑远没记上**：可在「快捷键设置」单独绑定「补记刚才宝箱」。灵动岛提示「可补记」时核对编号，15 秒内长按 1 秒即可补记刚才那只地表宝箱。
 - **一键导出脱敏诊断摘要**：遇到漏记或环境异常时，进入「记录与存档 → 导出脱敏诊断」，助手会生成不含截图、路径隐私和识别原文的 `diagnosis_summary.txt` 并自动复制到剪贴板，直接贴进 Issue 即可快速定位原因。

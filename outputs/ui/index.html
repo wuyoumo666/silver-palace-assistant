@@ -1749,7 +1749,10 @@
 
           <div class="card">
             <div class="card-title-row">
-              <div class="card-title">快捷键设置（键盘 / 鼠标一键录制，手柄同步展示）</div>
+              <div>
+                <div class="card-title">快捷键设置（键盘 / 鼠标一键录制，手柄同步展示）</div>
+                <div class="setting-desc" style="margin-top:4px">游戏若以管理员运行会拦截普通权限的键鼠热键与侧键：遇到无响应时，请退出后双击目录里的「以管理员身份启动寻宝雷达.cmd」（平时普通启动可正常拖入地图 ZIP）。</div>
+              </div>
               <button class="btn sm" onclick="resetKeysAction()">恢复默认键鼠</button>
             </div>
             <div class="bind-table" id="bindingsTable"></div>
@@ -3180,6 +3183,9 @@
           </div>
           <div class="guide-step-card">
             ${list.map(row => `<div class="check-item"><span>${row.label}</span><span>${fmtKeycaps(row.key)}</span></div>`).join('')}
+            <div style="font-size:11.5px;line-height:1.55;color:var(--text-3);padding-top:6px">
+              提示：为保证拖入地图 ZIP 顺畅并减少杀软误报，程序默认以普通权限运行。若进游戏后键盘热键或鼠标侧键无响应，请退出后双击目录里的 <strong style="color:var(--text-2)">以管理员身份启动寻宝雷达.cmd</strong>。
+            </div>
           </div>
         `;
       }
