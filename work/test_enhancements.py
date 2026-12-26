@@ -4,7 +4,7 @@ import math
 import sys
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, 'outputs')
@@ -240,7 +240,73 @@ def test_empty_chest_detection_improvements():
     print('PASS lighting bias tolerance, 10-13 close pass defer, walk-then-stop inferred and unlocked neighbor notice')
 
 
+def test_ocr_noise():
+    from offline_ocr import OfflineOCR
+    from test_task_reader import sample
+    reader = OfflineOCR.__new__(OfflineOCR)
+    reader.detect = Mock(return_value=[])
+    noisy = Image.new('L',(340,474),45)
+    for i in range(8):
+        noisy.putpixel((20*i,50),254)
+    faint = Image.new('L',(528,360),168)
+    faint.putpixel((2,2),169)
+    assert reader.recognize([noisy,faint,Image.new('L',(340,474),250)])==[[],[],[]]
+    reader.detect.assert_not_called()
+    tiny = sample((340,474),['×1'])
+    reader.recognize([noisy,tiny,tiny],skip={1})
+    regions = reader.detect.call_args.args[0]
+    assert regions[:2]==[None,None] and regions[2] is not None
+    print('PASS near-blank and noise skip inference, short reward still reaches detector')
+
+
+def test_idle_and_profile():
+    from task_tracker import Recall
+    from atlas_data import BY_ID
+    r,g,tmp = create()
+    try:
+        r.live = True
+        n = BY_ID['MB0702']
+        reader = r.reader = Mock(failed=False)
+        r.reader_until = 220.
+        r.tracker.suppressed.add(n)
+        item = r.tracker.recent = Recall(BY_ID['FC0406'],210.,True)
+        with patch.dict(g,capture=lambda:None),patch.object(r,'render'),patch('time.monotonic') as clock:
+            for moment in (215.,221.):
+                clock.return_value = moment
+                r.tick()
+                r.root.after_cancel(r.tick_job)
+                r.tick_job = None
+                assert bool(r.reader)==(moment<220.)
+                assert r.tracker.recent is item and r.tracker.suppressed=={n}
+        reader.close.assert_called_once()
+        r.tracker.feed([[],[],[]],None,False,222.,set())
+        assert r.tracker.suppressed=={n} and r.tracker.recall(226.,[]) is None
+        main = r.profiles.active
+        r.book.log.phase = 3
+        r.book.log.steps = {'ER0801':2}
+        r.book.log.save()
+        r.extra_path.write_text(json.dumps(['local-A','MB0702']),'utf8')
+        r.create_profile('回放小号')
+        assert not r.book.log.steps and not r.extra and r.book.log.phase==-1
+        assert not r.tracker.suppressed and not r.tracker.recent
+        r.extra_path.write_text(json.dumps(['local-B']),'utf8')
+        r.switch_profile(main)
+        assert r.book.log.phase==3 and r.book.log.steps=={'ER0801':2}
+        assert r.extra=={'local-A'} and n in r.done and r.legacy_quests
+        r.switch_profile('回放小号')
+        assert r.extra=={'local-B'} and not r.done and not r.legacy_quests
+        r.tracker.suppressed.add(n)
+        r.manual(None)
+        assert not r.tracker.suppressed
+        print('PASS reader idle stop preserves undo and timed recall, profile quest steps and legacy extras isolated')
+    finally:
+        r.root.destroy()
+        tmp.cleanup()
+
+
 if __name__ == '__main__':
+    test_ocr_noise()
+    test_idle_and_profile()
     test_ocr_cache_and_ecoqos()
     r, _, tmp = create()
     try:

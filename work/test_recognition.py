@@ -41,7 +41,8 @@ def rewards(spots):
         assert not series(spots,p,[START,one,one,one])
         assert not series(spots,p,[START,one,frame(loot=['反应釜晶体×5']),two,three])
         assert not series(spots,p,[START,one,frame(banner='开箱失败'),two,three])
-        assert not series(spots,p,[START,one]+[frame()]*5+[two])
+        assert series(spots,p,[START,one]+[frame()]*5+[two])==[BOX]
+        assert not series(spots,p,[START,one]+[frame()]*8+[two])
     for p in (PAIR,replace(PAIR,x=2065)):
         assert series(spots,p,[START,one,two,three])==[BY_ID['FC0506']]
         assert not series(spots,p,[START,one,two,three],{BY_ID['FC0506']})

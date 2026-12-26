@@ -22,7 +22,7 @@ def replay():
         r.frame_rect = (0,0,1600,1000)
         r.status = '已定位'
         with patch('play.gui.GetForegroundWindow',return_value=42), patch.object(r.guide,'present'), \
-                patch('time.monotonic') as clock, patch.object(r,'read_tasks'), patch.object(r,'observe'):
+                patch('time.monotonic',return_value=0.) as clock, patch.object(r,'read_tasks'), patch.object(r,'observe'):
             def step(t,fix):
                 clock.return_value = t
                 p.expire()

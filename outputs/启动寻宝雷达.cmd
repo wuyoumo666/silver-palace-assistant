@@ -6,8 +6,11 @@ if not exist "%launcher%" set "launcher=%LocalAppData%\Programs\Python\Python314
 if not exist "%launcher%" set "launcher=pythonw.exe"
 if "%~1"=="" (
     start "" "%launcher%" -B -X utf8 "%~dp0radar.pyw"
-) else if "%~1"=="--import-library" (
-    start "" "%launcher%" -B -X utf8 "%~dp0radar.pyw" --import-library
+    exit /b
+)
+set "arg1=%~1"
+if "%arg1:~0,2%"=="--" (
+    start "" "%launcher%" -B -X utf8 "%~dp0radar.pyw" %*
 ) else (
     start "" "%launcher%" -B -X utf8 "%~dp0radar.pyw" --import-library "%~f1"
 )

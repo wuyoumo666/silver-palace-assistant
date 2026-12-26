@@ -8,6 +8,8 @@ from locator import Fix
 from atlas_data import BY_ID
 from quests import QIDS
 from guide import Island, compose
+from island import HEAD_H, AMBER, AMBER_HI
+from PIL import ImageColor
 
 r,g,tmp=create()
 pad=r.pad
@@ -180,12 +182,14 @@ def drawing():
         for text in ('','精工宝箱   约 36 米','继续按住标记 · 政务公所办事指南'):
             head=Island(scale).header(text,20,-36)
             frame=compose(head,None,0.,not text)
-            assert frame.mode=='RGBA' and frame.height==round(40*scale)
+            assert HEAD_H==44 and frame.mode=='RGBA' and frame.height==round(HEAD_H*scale)
             assert frame.width<=(300 if text else 44)*scale+2,(scale,frame.width,text)
             assert frame.getpixel((0,0))[3]==0
-            colors={c for count,c in head.getcolors(100000)}
-            assert any(c[0]>235 and c[1]>190 and c[2]<150 for c in colors)
-            assert any(c[0]>235 and c[1]>225 and 170<c[2]<215 for c in colors)
+            badge=head.crop((0,0,head.height,head.height))
+            colors={c for count,c in badge.getcolors(100000) if c[3]>240}
+            for face in (AMBER,AMBER_HI):
+                rgb=ImageColor.getrgb(face)
+                assert any(max(abs(a-b) for a,b in zip(c,rgb))<=2 for c in colors), (scale,face)
             if not text:
                 assert frame.tobytes()==head.tobytes()
                 assert frame.getchannel('A').histogram()[0]>frame.width*frame.height/2

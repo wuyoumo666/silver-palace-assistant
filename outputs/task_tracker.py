@@ -4,6 +4,7 @@ import math
 import re
 import unicodedata
 from collections import deque
+from collections.abc import Collection
 from zlib import crc32
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -13,6 +14,15 @@ from atlas_data import BY_ID, INFO
 from explore import CHESTS
 
 LOCAL = ('解谜','密码箱','强敌','清剿','委托','危机','噩梦')
+# 只扩展整条结果横幅，不能把左侧目标、操作指令或奖励名当成通关。
+PUZZLE_RESULTS = {
+    '重现街景':('街景已重现','已复原街景','已重现街景','街景复原成功','街景重现成功','街景复原完成'),
+    '关闭故障电网':('故障电网关闭成功','故障电网关闭完成'),
+    '校准故障灯具':('故障灯具校准成功','故障灯具校准完成'),
+    '重启极锥':('已重启极锥','极锥重启成功','极锥重启完成'),
+    '古迹修复':('已修复古迹','古迹修复完成'),
+}
+PUZZLE_BANNERS = {s:name for name,rows in PUZZLE_RESULTS.items() for s in (*rows,name+'完成',name+'成功')}
 ALIASES = {'靠不住的助手':'蹩脚的助手','政务办公室办事指南':'政务公所办事指南',
            '故障电网':'关闭故障电网','故障灯具':'校准故障灯具','极锥已重启':'重启极锥',
            '古迹已修复':'古迹修复','街景已复原':'重现街景'}
@@ -23,7 +33,7 @@ SAFE_OPEN = re.compile(r'保险箱(?:已(?:开启|打开|解锁)|开启成功|�
 CODE_NAME = r'(?:觅闻锁箱|密码锁箱|密码箱|锁箱)'
 CODE_OPEN = re.compile(CODE_NAME+r'(?:已开启|已打开|已解锁|开启成功|解锁成功|打开成功)|'
                        r'(?:成功开启|成功打开|已开启|已打开|已解锁)'+CODE_NAME)
-CODE_ACTION = re.compile(r'输入密码|密码箱|觅闻锁箱|开启锁箱|打开锁箱')
+CODE_ACTION = re.compile(r'输入密码|密码箱|密码锁箱|觅闻锁箱|开启锁箱|打开锁箱')
 CODE_RESULT = re.compile(r'密码(?:输入)?正确|密码验证成功|解锁成功')
 CODE_FAIL = re.compile(r'错误|不正确|不匹配|失败|取消|未成功|未开启|已中断')
 # Windows 中文识别在交互栏把“撬锁”读成过“橇锁”。
@@ -40,13 +50,23 @@ BASIC = {'晶体':5,'盎司':1000,'声望':10}
 STANDARD = {'晶体':10,'盎司':2000,'声望':20}
 PRECIOUS = {'晶体':20,'盎司':4000,'声望':40}
 CHEST_LOOT = {'基础':BASIC,'精工':STANDARD,'珍藏':PRECIOUS}
+PROMPT_RADIUS = 8
+CHEST_WAIT = 7.
+MERGE_WINDOW = 2.2
+LOCK_WAIT = 90.
+SAFE_OPEN_WINDOW = 4.5
 RUN_WAIT = 3.2
 RUN_RADIUS = 48  # 地图像素，约 36 米
 HIGH = {'晶体':50,'盎司':1500,'声望':30}
+FRACTION = re.compile(r'\d\s*[/／⁄∕]')
+QUANTITY = re.compile(r'[×✕xX＊*]\s*\d')
 
 
 def chest_loot(lines: list[str]) -> dict[str,int | None] | None:
     items = {}
+    # clean 会把进度 2/0 拼成 20。含进度的奖励栏不能充当新奖励或空栏。
+    if any(FRACTION.search(line) for line in lines):
+        return None
     # LC1101 实测错字。仅校正名称，不补缺失的数字。
     text = ' '.join(clean(line).replace('反应金品体','反应釜晶体') for line in lines)
     for label,digits in LOOT.findall(text):
@@ -67,17 +87,18 @@ def fuzzy_name(name: str) -> re.Pattern:
 
 
 def safe_reward(lines:list[str],num:int) -> bool:
-    # 保险箱常见两组奖励，逐行核对，避免把任务奖励的 15000 读成 1500。
-    amounts = set()
-    for line in lines:
-        row = clean(line)
-        match = re.search(r'(?:反应釜晶体|盎司|声望|[xX])(\d+)$',row)
-        if match:
-            amounts.add(match[1])
-        elif re.fullmatch(r'\s*[×✕]\s*\d+\s*',line):
-            amounts.add(row)
+    # 仅接纳已核对的奖励行和独立的数量，其他物品的 x10 等不能替代缺失项。
     expected = HIGH if num in HIGH_SAFES else STANDARD
-    return amounts=={str(value) for value in expected.values()}
+    loot = chest_loot(lines)
+    if loot is None or any(v is not None and v!=expected[k] for k,v in loot.items()):
+        return False
+    amounts = {v for v in loot.values() if v is not None}
+    for line in lines:
+        row = ''.join(unicodedata.normalize('NFKC',line).split())
+        match = re.fullmatch(r'[×✕xX](\d{1,6})',row.replace(',',''))
+        if match:
+            amounts.add(int(match[1]))
+    return amounts==set(expected.values())
 
 
 def clean(s:str) -> str:
@@ -150,6 +171,12 @@ class Recall:
 
 
 @dataclass
+class SafeOpening:
+    prompts: int = 1
+    numeric_at: float | None = None
+
+
+@dataclass
 class StreetWatch:
     num: int
     last: float
@@ -157,10 +184,48 @@ class StreetWatch:
     paid: float | None = None
     parts: dict[str,int | None] = field(default_factory=dict)
     reads: int = 0
-    extra: bool = False
+    misses: int = 0
+
+
+@dataclass
+class SceneWatch:
+    num: int
+    seen: float
+    clean: int = 0
+    missing: int = 0
+    paid: float | None = None
+    parts: dict[str,int | None] = field(default_factory=dict)
+    book: bool = False
+    double: bool = False
 
 
 STREET_WINDOW = 2.5
+MAIL_WINDOW = 3.
+STREET_GRACE = .85
+PACKAGE_APPROACH = 14  # 只提前观察空栏，拾取归属仍使用原来的交互半径。
+# 末尾的 0 偶尔被识别成 ℃、O 或 @，数量之间还可能夹杂标点。
+PACKAGE_NAME = r'迷失包[裹裏裡里]'
+PACKAGE = re.compile(PACKAGE_NAME+r'(?:[×✕xX*][\x60!]?)?1')
+PACKAGE_TASK = re.compile(r'交付|提交|上交|寻找|收集|任务|进度|需要|尚需|还需|累计|未获得|未拾取|'
+                          r'(?:任.?|务|交.{1,2})迷失包|\d[/⁄∕]')
+PACKAGE_OTHER = re.compile(r'迷失包装|(?:[×✕xX*][\x60!]?|'+PACKAGE_NAME+r')(?:[02-9]|1[°Oo@]|1.*\d)')
+
+
+def package_conflict(lines: list[str], *, review: bool = False) -> str:
+    # 尾数、分母和任务前缀可能被分到另一行。补读时原识别甚至会漏掉物品名。
+    text = ''.join(unicodedata.normalize('NFKC',''.join(lines)).split())
+    start = 0 if review else max(0,text.find('迷失包'))
+    if re.search(r'[/⁄∕%]',text):
+        return '包裹数量含进度或百分比'
+    if PACKAGE_TASK.search(text):
+        return '包裹文字属于任务提示'
+    return '包裹名称或数量冲突' if PACKAGE_OTHER.search(text,start) else ''
+
+
+def package_reward(lines: list[str]) -> bool:
+    # 肯定证据必须来自同一行，反证检查完整奖励栏。
+    rows = (''.join(unicodedata.normalize('NFKC',row).split()) for row in lines)
+    return any(PACKAGE.search(row) for row in rows) and not package_conflict(lines)
 
 
 def conflicting_loot(loot,category: str) -> bool:
@@ -169,13 +234,24 @@ def conflicting_loot(loot,category: str) -> bool:
 
 
 def merge_loot(parts: dict[str,int | None],loot: dict[str,int | None]) -> bool:
+    # 本帧全部通过才写入，不能在最后一行冲突时留下前几行。
+    if any(v is not None and parts.get(k) not in (None,v) for k,v in loot.items()):
+        return False
     for kind,value in loot.items():
-        old = parts.get(kind)
-        if old is not None and value is not None and old!=value:
-            return False
-        if old is None:
+        if parts.get(kind) is None:
             parts[kind] = value
     return True
+
+
+def merge_error(parts: dict[str,int | None], loot: dict[str,int | None] | None,
+                elapsed: float, window: float = MERGE_WINDOW) -> str | None:
+    if loot is None:
+        return '同帧奖励数值冲突'
+    if not 0 <= elapsed <= window:
+        return '奖励合流超时'
+    if not merge_loot(parts,loot):
+        return '跨帧奖励数值冲突'
+    return None
 
 
 class Tracker:
@@ -195,13 +271,19 @@ class Tracker:
         self.safes = {n:s for n,s in spots.items() if s.category=='保险箱'}
         self.codes = {n:s for n,s in spots.items() if s.category=='密码箱'}
         self.street = {n:s for n,s in spots.items() if s.category in ('包裹','邮筒')}
+        self.reward_sources = {n:s for n,s in spots.items()
+                               if s.category in (*CHESTS,'节庆箱','保险箱','密码箱','邮筒','解谜')}
         self.street_watch: StreetWatch | None = None
+        self.package_entry: StreetWatch | None = None
         self.last_package = -10.
         self.wall: tuple[int,float,int] | None = None
+        self.scene: SceneWatch | None = None
         self.chests = {n:s for n,s in spots.items() if s.category in CHESTS and not s.underground}
         self.chest: tuple[tuple[int,...],float] | None = None
-        self.lock = None
+        self.lock: tuple[int,float] | None = None
+        self.safe_opening: SafeOpening | None = None
         self.parts: dict[str,int | None] = {}
+        self.first_part: float | None = None
         self.last_loot = -10.
         self.task_rewards: dict[str,float] = {}
         self.watch: ChestWatch | None = None
@@ -215,13 +297,17 @@ class Tracker:
         # OCR 返回的是拍摄时刻，不能用稍后跑到的位置覆盖它。
         if self.positions and now<=self.positions[-1].at:
             return
-        while self.positions and now-self.positions[0].at>6:
+        while self.positions and now-self.positions[0].at>CHEST_WAIT+MERGE_WINDOW:
             self.positions.popleft()
-        self.prompts = {n:t for n,t in self.prompts.items() if now-t<=6}
+        self.prompts = {n:t for n,t in self.prompts.items() if now-t<=CHEST_WAIT+MERGE_WINDOW}
+        # 轨迹用于排除其他来源。可信定位要覆盖交互全径，被动寻找候选仍只看 6 像素。
+        strong = fix and fix.score>=.60
+        radius = PROMPT_RADIUS if strong else 6
         locks = tuple(n for group in (self.safes,self.codes) for n,s in group.items()
-                      if not s.underground and math.hypot(s.x-fix.x,s.y-fix.y)<=6
+                      if not s.underground and math.hypot(s.x-fix.x,s.y-fix.y)<=radius
                       ) if fix and fix.score>=.45 else ()
-        self.positions.append(ChestPosition(now,fix,self.reward_ids(fix),locks))
+        ids = self.near_chests(fix,False) if strong else self.reward_ids(fix)
+        self.positions.append(ChestPosition(now,fix,ids,locks))
 
     def note_candidates(self,ids: tuple[int,...],now: float) -> None:
         for n in ids:
@@ -232,8 +318,11 @@ class Tracker:
         initial = ()
         if len(ids)==1 and self.chests[ids[0]].category=='基础':
             origin = next((p for p in reversed(self.positions) if p.at<=start),None)
-            if origin and start-origin.at<=.45 and origin.ids==ids and len(origin.locks)==1:
-                initial = origin.locks
+            if origin and origin.fix and start-origin.at<=.45 and origin.ids==ids and len(origin.locks)==1:
+                # 8 像素用于发现风险，只有起点就近在 6 像素内的两只箱子才算原地重叠。
+                pair = self.chests[ids[0]],self.spots[origin.locks[0]]
+                if all(math.hypot(p.x-origin.fix.x,p.y-origin.fix.y)<=6 for p in pair):
+                    initial = origin.locks
         for pos in self.positions:
             if start<pos.at<=now:
                 if any(n not in ids for n in pos.ids) or (pos.locks and pos.locks!=initial):
@@ -279,7 +368,7 @@ class Tracker:
     def near_chests(self,fix: Fix | None,under: bool) -> tuple[int,...]:
         if under or not fix or fix.score<.60:
             return ()
-        return tuple(n for n,s in self.chests.items() if math.hypot(s.x-fix.x,s.y-fix.y)<=6)
+        return tuple(n for n,s in self.chests.items() if math.hypot(s.x-fix.x,s.y-fix.y)<=PROMPT_RADIUS)
 
     def recall(self,now: float,done) -> int | None:
         item = self.recent
@@ -308,7 +397,7 @@ class Tracker:
         if tier is None and (len(ids)>1 or nearby.intersection(CHESTS)) and numbers<2:
             return
         if prompt or tier is not None or numbers>=2:
-            if previous and previous.paid and previous.num==n and 0<=now-previous.at<=1.25:
+            if previous and previous.paid and previous.num==n and 0<=now-previous.at<=MERGE_WINDOW:
                 self.recent = previous
             else:
                 self.recent = Recall(n,now,tier is not None or numbers>0)
@@ -320,35 +409,76 @@ class Tracker:
                     and (not loot and tier is None or now-self.last_loot<=.95)
                     and self.matching_chests((item.num,),tier,loot))
 
-    def reset(self):
+    def reset(self, *, keep_recent: bool = False, keep_lock: bool = False):
         self.street_watch = None
+        self.package_entry = None
         self.last_package = -10.
         self.wall = None
+        self.scene = None
         self.positions.clear()
         self.prompts.clear()
-        self.recent = None
+        if not keep_recent:
+            self.recent = None
         self.last_goal = self.last_event = None
         self.watch = None
-        self.lock = self.chest = None
-        self.parts.clear()
-        self.last_loot = -10.
+        self.chest = None
+        if not keep_lock or not self.lock:
+            self.lock = self.first_part = None
+            self.safe_opening = None
+            self.parts.clear()
+            self.last_loot = -10.
         self.task_rewards.clear()
 
-    def collect(self, loot: dict[str,int | None], now: float) -> bool:
-        """只合并本次交互第一条奖励之后的短窗口，不用重复行续期。"""
-        if not self.parts:
+    def collect(self, loot: dict[str,int | None] | None, now: float, tier: int | None = None) -> bool:
+        """按首项计时，发生冲突或超时即终止对应的交互。"""
+        if self.first_part is None:
+            if loot=={} and tier is None:
+                return True
             self.first_part = now
-        if not 0 <= now-self.first_part <= 1.2:
-            return False
-        return merge_loot(self.parts,loot)
+        elapsed = now-self.first_part
+        error = merge_error(self.parts,loot,elapsed)
+        if error and self.chest:
+            keep = elapsed>MERGE_WINDOW and self.same_reward(self.chest[0],now,loot,tier)
+            self.cancel_chest('未记：开箱'+error,keep_recent=keep)
+        elif error and self.lock:
+            self.cancel_lock('未记：保险箱'+error)
+        return error is None
 
     def cancel_chest(self, reason: str, keep_recent: bool = False):
         if not keep_recent:
             self.recent = None
         if self.chest:
             self.report(reason,*self.chest[0])
-            self.chest = None
+            self.chest = self.first_part = self.watch = None
             self.parts.clear()
+
+    def arm_chest(self,fix: Fix | None,now: float,done: set[int]) -> None:
+        ids = self.near_chests(fix,False)
+        if not ids:
+            nearby = self.reward_ids(fix)
+            if self.recent and nearby and self.recent.num not in nearby:
+                self.cancel_chest('未记：交互期间出现新邻箱')
+            if not fix:
+                self.report('未记：开箱缺少定位')
+            elif fix.score<.60:
+                self.report('未记：开箱定位偏弱',*nearby)
+            elif (n:=self.near_lock(fix,False)) is not None:
+                self.report('未记：通用开箱提示无法唯一归属锁箱',n)
+            else:
+                self.report('未记：开箱超出交互范围')
+            return
+        if self.chest and now-self.chest[1]<=CHEST_WAIT:
+            # 定位抖动不能让邻箱或已收点从本次候选里消失。
+            ids = tuple(sorted(set(ids).union(self.chest[0])))
+        if all(n in done or n in self.suppressed for n in ids):
+            self.cancel_chest('未记：点位已收或刚撤销')
+            return
+        self.parts.clear()
+        self.first_part = self.chest_tier = None
+        self.chest = ids,now
+        self.note_candidates(ids,now)
+        self.remember(ids,now,done,prompt=True)
+        self.report('交互：开启宝箱，等待新奖励',*ids)
 
     def chest_event(self,fix,under,now,prompt,text,loot,done,tier=None) -> tuple[int,str] | None:
         # 低档保险箱与精工箱奖励相同。必须由普通箱交互开始，禁止串用开锁结果。
@@ -357,59 +487,46 @@ class Tracker:
                 or POSITIVE.search(text.replace('宝箱已开启','')) or NEGATIVE.search(text+prompt)):
             self.cancel_chest('未记：其他交互、任务结果或取消')
             return None
+        if self.chest and now<self.chest[1]:
+            if loot!={} or tier is not None:
+                self.cancel_chest('未记：奖励早于最近的开箱提示')
+            return None
         button = CHEST_ACTION.search(prompt)
-        # 奖励第一行和按键提示可能同时出现。仅接续此前确认的交互，提示消失后再落账。
-        overlap = button and self.chest and (loot or tier is not None)
-        if button and not overlap:
-            ids = self.near_chests(fix,under)
+        # 提示最后可见时起算。出现第一行后只走合流时钟，残留按键不能重置它。
+        if button and not (self.chest and (self.first_part is not None or loot or tier is not None)):
             if loot is None or loot or tier is not None or now-self.last_loot<.75 or POSITIVE.search(prompt):
-                self.report('未记：交互提示与已有奖励重叠',*ids)
+                self.report('未记：交互提示与已有奖励重叠',*self.near_chests(fix,under))
                 self.cancel_chest('未记：交互提示与已有奖励重叠')
                 return None
-            if not ids:
-                nearby = self.reward_ids(fix)
-                if self.recent and nearby and self.recent.num not in nearby:
-                    self.cancel_chest('未记：交互期间出现新邻箱')
-                self.report('未记：开箱位置不可靠或超出范围')
-                return None
-            if self.chest and now-self.chest[1]<=6:
-                # 定位抖动不能让邻箱或已收点从本次候选里消失。
-                ids = tuple(sorted(set(ids).union(self.chest[0])))
-            if all(n in done or n in self.suppressed for n in ids):
-                self.cancel_chest('未记：点位已收或刚撤销')
-                return None
-            self.parts.clear()
-            self.chest = ids,now
-            self.note_candidates(ids,now)
-            self.remember(ids,now,done,prompt=True)
-            self.chest_tier = None
-            self.report('交互：开启宝箱，等待新奖励',*ids)
+            self.arm_chest(fix,now,done)
             return None
         if not self.chest:
             return None
         ids,start = self.chest
+        if self.first_part is None and now-start>CHEST_WAIT:
+            self.cancel_chest('未记：开箱等待超时，奖励栏未读出',keep_recent=True)
+            return None
         distance = min(math.hypot(self.chests[n].x-fix.x,self.chests[n].y-fix.y) for n in ids) if fix else 0
         extended = distance>36 or (distance>24 and now-start>2.4)
-        if (now-start>6 or distance>RUN_RADIUS or (distance>24 and not self.running(start,now))
+        if (distance>RUN_RADIUS or (distance>24 and not self.running(start,now))
                 or (extended and (now-start>RUN_WAIT or len(ids)!=1 or self.neighbors(ids[0])))):
-            self.cancel_chest('未记：开箱超时或已远离',keep_recent=True)
+            self.cancel_chest('未记：开箱已远离或移动轨迹中断',keep_recent=True)
             return None
-        if loot is None or not self.collect(loot,now):
-            expired = now-self.first_part>1.2 if self.parts else False
-            self.cancel_chest('未记：奖励数值冲突或间隔过长',
-                              keep_recent=expired and self.same_reward(ids,now,loot,tier))
+        if not self.collect(loot,now,tier):
             return None
         if self.chest_tier is None:
             self.chest_tier = tier
         hits = self.matching_chests(ids,self.chest_tier,self.parts)
         if not hits or tier not in (None,self.chest_tier):
-            self.cancel_chest('未记：开箱奖励与候选档位冲突')
+            mismatch = tier not in (None,self.chest_tier) or not self.matching_chests(ids,self.chest_tier,{})
+            self.cancel_chest('未记：开箱图像档位冲突' if mismatch else '未记：开箱奖励数值与档位不符')
             self.watch = None
             return None
         if loot or tier is not None:
             self.remember(ids,now,done,self.chest_tier,self.parts,prompt=True)
         if loot and not button:
             return self.match_chest(ids,hits,done,now,distance>24)
+        return None
 
     def match_chest(self,ids,hits,done,now: float,distant: bool) -> tuple[int,str] | None:
         loot = self.parts
@@ -436,37 +553,136 @@ class Tracker:
         return n if n in self.safes else None
 
     def near_lock(self,fix:Fix|None,under:bool) -> int|None:
-        if not fix or under or fix.score<.60:
-            return None
+        return self.lock_candidate(fix,under)[0]
+
+    def lock_candidate(self,fix: Fix | None,under: bool) -> tuple[int | None,str]:
+        if under or not fix:
+            return None,'不在地面' if under else '缺少定位'
+        if fix.score<.60:
+            return None,'定位偏弱'
         nearby = sorted((math.hypot(s.x-fix.x,s.y-fix.y),n)
                         for group in (self.safes,self.codes) for n,s in group.items() if not s.underground)
-        if not nearby or nearby[0][0]>6:
-            return None
+        if not nearby or nearby[0][0]>PROMPT_RADIUS:
+            return None,'超出交互范围'
         # 已收的同坐标保险箱也参与排除，以免把同一条提示分给另一只。
         if len(nearby)>1 and nearby[1][0]-nearby[0][0]<4:
-            return None
+            return None,'邻箱距离过近'
         # 本地合并后重叠点只显示一次，仍不能把提示归给某一只。
         num = nearby[0][1]
-        return None if INFO.get(num,{}).get('ambiguous') else num
+        return (None,'同坐标多箱') if INFO.get(num,{}).get('ambiguous') else (num,'')
 
     def cancel_lock(self,reason:str):
         if self.lock:
             self.report(reason,self.lock[0])
-            self.lock = None
+            self.lock = self.first_part = None
+            self.safe_opening = None
             self.parts.clear()
 
-    def safe_event(self,fix,under,now,prompt,text,loot,rewards,done) -> tuple[int,str] | None:
+    def lock_valid(self,now: float,done: Collection[int]) -> bool:
+        if not self.lock:
+            return False
+        key,start = self.lock
+        if not 0<=now-start<=(CHEST_WAIT if self.safe_opening else LOCK_WAIT):
+            self.cancel_lock('未记：开锁等待超时')
+        elif key in done or key in self.suppressed:
+            self.cancel_lock('未记：锁箱已收或刚撤销')
+        return self.lock is not None
+
+    def isolated_source(self,n: int,fix: Fix) -> bool:
+        # 除了点位之间的间距，还要排除站在两者中间、同时进入两个交互范围的情况。
+        p = self.spots[n]
+        return not any(k!=n and s.underground==p.underground
+                       and (math.hypot(s.x-p.x,s.y-p.y)<=12 or math.hypot(s.x-fix.x,s.y-fix.y)<=PROMPT_RADIUS)
+                       for k,s in self.reward_sources.items())
+
+    def direct_safe_event(self,n,fix,now,button,loot,rewards,done) -> tuple[int,str] | None:
+        # 已解锁的 SF0207 也显示普通开箱提示。附近有其他来源时不靠奖励猜。
+        opening = self.safe_opening
+        if self.lock and not self.lock_valid(now,done):
+            return None
+        if opening and (not fix or fix.score<.60):
+            # 定位暂失时只用反证取消，不能攒读数、延长等待或落账。
+            key = self.lock[0]
+            expected = HIGH if key in HIGH_SAFES else STANDARD
+            if loot is None or any(v is not None and v!=expected[k] for k,v in loot.items()):
+                self.cancel_lock('未记：直接开箱定位中断且数值冲突')
+            elif button and any(rewards):
+                self.cancel_lock('未记：直接开箱提示与奖励重叠')
+            else:
+                if loot and self.first_part is None:
+                    self.first_part = now
+                self.report('等待：直接开箱需恢复可靠定位',key)
+            return None
+        if (n not in self.safes or n in done or n in self.suppressed or self.chest
+                or (self.lock and self.lock[0]!=n) or not self.isolated_source(n,fix)):
+            self.cancel_lock('未记：直接开箱位置不唯一或已经离开')
+            return None
+        if button:
+            if loot!={} or any(rewards) or now-self.last_loot<1.5 or self.first_part is not None and opening:
+                self.cancel_lock('未记：直接开箱提示与奖励重叠')
+                return None
+            if not opening or not 0<now-self.lock[1]<=.85:
+                self.safe_opening = SafeOpening()
+                self.first_part = None
+                self.parts.clear()
+            else:
+                opening.prompts += 1
+            self.lock = n,now
+            self.report('交互：独立保险箱直接开启，等待新奖励',n)
+            return None
+        if not opening or opening.prompts<2:
+            self.cancel_lock('未记：直接开箱提示不足两帧')
+            return None
+        if loot=={}:
+            return None
+        if self.first_part is None:
+            self.first_part = now
+        error = merge_error(self.parts,loot,now-self.first_part,SAFE_OPEN_WINDOW)
+        expected = HIGH if n in HIGH_SAFES else STANDARD
+        if error or any(v is not None and v!=expected[k] for k,v in self.parts.items()):
+            self.cancel_lock('未记：直接开箱'+(error or '数值与保险箱档位不符'))
+            return None
+        # 实测首项到第二项相隔约 3.5 秒。重复行不能续期，也不能替代第二种数值。
+        if any(v is not None for v in loot.values()):
+            if opening.numeric_at is None:
+                opening.numeric_at = now
+            elif now>opening.numeric_at and sum(v is not None for v in self.parts.values())>=2:
+                self.lock = self.safe_opening = None
+                self.parts.clear()
+                return n,'保险箱直接开启奖励'
+        self.report('等待：直接开箱需两帧两项精确数值',n)
+        return None
+
+    def safe_event(self,fix,under,now,prompt,text,loot,rewards,done,tier=None) -> tuple[int,str] | None:
         result = text+' '+prompt
-        if under or CODE_FAIL.search(result) or NEGATIVE.search(result) or CHEST_ACTION.search(prompt):
+        if under or CODE_FAIL.search(result) or NEGATIVE.search(result):
             self.cancel_lock('未记：开锁取消、失败或切换交互')
             return None
-        n = self.near_lock(fix,under)
+        n,reason = self.lock_candidate(fix,under)
+        button = bool(CHEST_ACTION.search(prompt))
+        if button or self.safe_opening:
+            if ((self.lock and not self.safe_opening) or tier is not None
+                    or any(rx.search(result) for rx in (POSITIVE,LOCK_ACTION,CODE_ACTION,CODE_RESULT))):
+                self.cancel_lock('未记：切换交互或奖励来源冲突')
+                return None
+            return self.direct_safe_event(n,fix,now,button,loot,rewards,done)
+        code = CODE_ACTION.search(prompt) and not (CODE_OPEN.search(result) or CODE_RESULT.search(result))
+        safe = LOCK_ACTION.search(prompt) and not (SAFE_OPEN.search(result) or LOCK_RESULT.search(result))
         if self.lock:
+            if not self.lock_valid(now,done):
+                return None
             key,start = self.lock
             s = self.spots[key]
-            moved = fix and fix.score>=.6 and math.hypot(s.x-fix.x,s.y-fix.y)>12
-            if now-start>90 or (moved and now-start>5) or (n and n!=key) or key in done or key in self.suppressed:
-                self.cancel_lock('未记：开锁超时、离开或点位变化')
+            distance = math.hypot(s.x-fix.x,s.y-fix.y) if fix and fix.score>=.60 else None
+            if n!=key and (n is not None or distance is not None and distance<=PROMPT_RADIUS):
+                self.cancel_lock('未记：开锁目标变化或出现邻箱')
+                return None
+            if distance is not None and distance>12 and now-start>5:
+                self.cancel_lock('未记：已远离锁箱')
+                return None
+            if (code and key in self.safes) or (safe and key in self.codes) or POSITIVE.search(text) and not (
+                    SAFE_OPEN.search(text) or CODE_OPEN.search(text)):
+                self.cancel_lock('未记：开锁期间出现其他交互或任务结果')
                 return None
             if key in self.codes:
                 if '保险箱' not in result and (CODE_OPEN.search(result) or CODE_RESULT.search(result)):
@@ -475,20 +691,22 @@ class Tracker:
             elif LOCK_RESULT.search(result) or SAFE_OPEN.search(result):
                 self.lock = None
                 return key,'保险箱开锁成功'
-        code = CODE_ACTION.search(prompt) and not (CODE_OPEN.search(result) or CODE_RESULT.search(result))
-        safe = LOCK_ACTION.search(prompt) and not (SAFE_OPEN.search(result) or LOCK_RESULT.search(result))
         if code or safe:
             if n is None:
-                self.report('未记：开锁位置不可靠或相邻点难以区分')
-            elif n not in done and n not in self.suppressed and ((code and n in self.codes) or (safe and n in self.safes)):
+                if not self.lock:
+                    self.report('未记：开锁'+reason)
+            elif code and safe or (code and n not in self.codes) or (safe and n not in self.safes):
+                self.report('未记：开锁交互与锁箱类型不符',n)
+            elif n not in done and n not in self.suppressed:
                 if safe and (loot or loot is None or now-self.last_loot<.75 or safe_reward(rewards,n)):
                     self.report('未记：撬锁提示与已有奖励重叠',n)
                     self.cancel_lock('未记：撬锁提示与已有奖励重叠')
                     return None
-                self.chest = None
-                self.parts.clear()
-                self.lock = n,now
-                self.report('交互：等待密码结果' if code else '交互：等待撬锁结果',n)
+                if not self.lock:
+                    self.chest = self.first_part = None
+                    self.parts.clear()
+                    self.lock = n,now
+                    self.report('交互：等待密码结果' if code else '交互：等待撬锁结果',n)
             return None
         if self.lock and self.lock[0] in self.safes:
             return self.match_safe(self.lock[0],now,loot,rewards)
@@ -496,11 +714,10 @@ class Tracker:
 
     def match_safe(self,key,now,loot,rewards) -> tuple[int,str] | None:
         expected = HIGH if key in HIGH_SAFES else STANDARD
-        if loot is None or any(v is not None and v!=expected[k] for k,v in loot.items()):
-            self.cancel_lock('未记：保险箱奖励数值不符')
-            return None
         if not self.collect(loot,now):
-            self.cancel_lock('未记：保险箱奖励间隔过长')
+            return None
+        if any(v is not None and v!=expected[k] for k,v in loot.items()):
+            self.cancel_lock('未记：保险箱奖励数值不符')
             return None
         if self.parts==expected or safe_reward(rewards,key):
             self.lock = None
@@ -546,43 +763,53 @@ class Tracker:
 
     def identify(self,lines:list[str],fix:Fix|None,under:bool) -> int|None:
         text = clean(''.join(lines))
-        if NEGATIVE.search(text) or re.search(r'\d+\s*[/／]\s*\d+', ''.join(lines)):
+        puzzle = PUZZLE_BANNERS.get(text)
+        if not (puzzle or POSITIVE.search(text) or SAFE_OPEN.search(text) or CODE_OPEN.search(text)):
             return None
-        if SAFE_OPEN.search(text):
-            return self.near_safe(fix,under)
-        if CODE_OPEN.search(text) and not CODE_FAIL.search(text):
-            n = self.near_lock(fix,under)
-            return n if n in self.codes else None
-        if not POSITIVE.search(text):
-            return None
-        names = self.titles(text,self.names)
+        def reject(reason: str) -> None:
+            self.report('未记：完成提示'+reason)
+        if re.search(r'\d+\s*[/／]\s*\d+', ''.join(lines)):
+            return reject('含进度分数')
+        if NEGATIVE.search(text) or CODE_FAIL.search(text):
+            return reject('含否定或阶段字样')
+        if SAFE_OPEN.search(text) or CODE_OPEN.search(text):
+            n,reason = self.lock_candidate(fix,under)
+            if n is None:
+                return reject('锁箱'+reason)
+            group = self.safes if SAFE_OPEN.search(text) else self.codes
+            return n if n in group else reject('锁箱类型不符')
+        if puzzle and puzzle not in self.names:
+            return reject('没有对应机关')
+        names = [puzzle] if puzzle else self.titles(text,self.names)
         if len(names)!=1:
-            return None
+            return reject('匹配多个名称' if names else '未匹配名称')
         ids = self.names[names[0]]
         s = self.spots[ids[0]]
         if s.category in ('差事','轶闻'):
             if not re.search(r'(任务|轶闻|差事|委托)已?完成|已完成',text) or '挑战' in text:
-                return None
-            return ids[0] if len(ids)==1 else None
+                return reject('与任务类型不符')
+            return ids[0] if len(ids)==1 else reject('对应多个同名任务')
         if not fix or fix.score<.55:
-            return None
+            return reject('缺少定位' if not fix else '定位偏弱')
         if s.category=='流言':
             if '流言' not in text:
-                return None
+                return reject('缺少流言标识')
             hits = [n for n in ids if not under and close_enough(n,fix,0)]
-            return hits[0] if len(hits)==1 else None
+            return hits[0] if len(hits)==1 else reject('流言区域重叠' if hits else '不在流言区域')
         if s.category=='密码箱':
-            return None
-        if not re.search('挑战成功|挑战完成|解谜完成|已完成|委托完成|清剿完成|修复成功',text):
+            return reject('缺少密码箱解锁结果')
+        if not puzzle and not re.search('挑战成功|挑战完成|解谜完成|已完成|委托完成|清剿完成|修复成功',text):
             verbs = {'关闭故障电网':'已关闭','重启极锥':'已重启','古迹修复':'已修复',
                      '校准故障灯具':'已校准','重现街景':'已复原'}
             if verbs.get(s.name,'#') not in text:
-                return None
+                return reject('缺少对应成功字样')
         # 同名点都参与比较，已记过的邻点也不能排除。
         ranking = sorted((math.hypot(p.x-fix.x,p.y-fix.y),n) for n in ids
                          if (p:=self.spots[n]).underground==under)
-        if not ranking or ranking[0][0]>15 or (len(ranking)>1 and ranking[1][0]-ranking[0][0]<7):
-            return None
+        if not ranking or ranking[0][0]>15:
+            return reject('超出点位范围' if ranking else '楼层不符')
+        if len(ranking)>1 and ranking[1][0]-ranking[0][0]<7:
+            return reject('同名邻点距离过近')
         return ranking[0][1]
 
     def reward_ids(self,fix) -> tuple[int,...]:
@@ -592,7 +819,7 @@ class Tracker:
         return tuple(n for n,s in self.chests.items() if math.hypot(s.x-fix.x,s.y-fix.y)<=6)
 
     def neighbors(self,n: int) -> set[str]:
-        # 两个半径为 6 的交互范围可能重叠，已收点也参与排歧，但不能作为新目标。
+        # 被动观察半径仍是 6，明确提示另合并 8 像素内的候选。已收点也参与排歧。
         if n not in self.nearby:
             s = self.chests[n]
             self.nearby[n] = {p.category for group in (self.chests,self.safes,self.codes)
@@ -606,7 +833,9 @@ class Tracker:
 
     def unique_chest(self,n: int,ids: tuple[int,...],now: float) -> bool:
         category = self.chests[n].category
-        recent = {k for k,t in self.prompts.items() if 0<=now-t<=6}
+        if category=='精工' and '保险箱' in self.neighbors(n):
+            return False
+        recent = {k for k,t in self.prompts.items() if 0<=now-t<=CHEST_WAIT+MERGE_WINDOW}
         return category not in self.neighbors(n) and not any(
             k!=n and self.chests[k].category==category for k in recent.union(ids))
 
@@ -615,17 +844,22 @@ class Tracker:
         w = self.watch
         if any(self.neighbors(n) & {'保险箱','密码箱'} for n in ids):
             return None
+        if (fix and any(self.chests[n].category=='基础' for n in (ids or (w.ids if w else ())))
+                and any(s.category=='邮筒' and not s.underground and math.hypot(s.x-fix.x,s.y-fix.y)<=PROMPT_RADIUS
+                        for s in self.street.values())):
+            return None
         if w and (w.distant or now-w.last>.95 or not ids) and self.follow_reward(w,fix,now):
             w.distant = True
             return w
-        if w and (w.distant or not 0 < now-w.last <= .95):
+        gap = MERGE_WINDOW if w and w.started is not None and w.ids==ids else .95
+        if w and (w.distant or not 0 < now-w.last <= gap):
             w = None
         if (w and ids!=w.ids and w.clean>=2 and now-w.near<=RUN_WAIT
                 and not set(ids).difference(w.ids)):
             if not fix:
                 return w
             distance = max(math.hypot(fix.x-self.chests[n].x,fix.y-self.chests[n].y) for n in w.ids)
-            moving = (not ids and w.started is not None and now-w.started<=1.25
+            moving = (not ids and w.started is not None and now-w.started<=MERGE_WINDOW
                       and w.previous and math.hypot(fix.x-w.previous.x,fix.y-w.previous.y)<=12)
             if distance<=(24 if moving else 16):
                 return w
@@ -647,7 +881,7 @@ class Tracker:
         s = self.chests[w.ids[0]]
         distance = math.hypot(fix.x-s.x,fix.y-s.y)
         first = w.started if w.started is not None else now
-        if distance>RUN_RADIUS or first-w.strong_at>RUN_WAIT or now-first>1.25:
+        if distance>RUN_RADIUS or first-w.strong_at>RUN_WAIT or now-first>MERGE_WINDOW:
             return False
         if not w.distant and distance<=16 and first-w.strong_at<=1.2 and now-w.last<=.95:
             return False
@@ -671,14 +905,17 @@ class Tracker:
                 or not self.matching_chests(w.ids,w.tier,w.parts)):
             return None
         # 纯文字必须已经完整读到过一次；单帧还需对应档位的图像或明确开箱提示。
-        if w.verified and w.started is not None and at-w.started<=1.25:
+        if w.started is not None and at-w.started>MERGE_WINDOW:
+            return None
+        if w.verified:
             return n
         if tier is not None or (self.chest and self.chest[0]==w.ids and 0<at-self.chest[1]<=RUN_WAIT):
             return n
         return None
 
     def reward_event(self,fix,now,loot,tier,done,rewards,effect) -> tuple[int,str] | None:
-        blank = loot=={} and tier is None
+        # 书签等附加行可能比货币先出现，不能把已有数量当作空栏累计。
+        blank = loot=={} and tier is None and not any(QUANTITY.search(row) for row in rewards)
         w = self.reward_watch(fix,now)
         self.watch = None
         if not w or (self.chest and set(self.chest[0])!=set(w.ids)):
@@ -696,12 +933,18 @@ class Tracker:
             return None
         if w.started is None:
             w.started = now
-        expired = w.clean<2 or now-w.started>1.25
-        if (expired or loot is None or (tier is not None and w.tier not in (None,tier))
-                or not merge_loot(w.parts,loot)):
-            if not expired or not self.same_reward(ids,now,loot,tier):
+        if w.clean<2:
+            if self.chest:
+                return None
+            error = '空奖励栏不足两帧'
+        elif tier is not None and w.tier not in (None,tier):
+            error = '图像档位冲突'
+        else:
+            error = merge_error(w.parts,loot,now-w.started)
+        if error:
+            if not self.same_reward(ids,now,loot,tier):
                 self.recent = None
-            self.report('未记：奖励已存在、超时或数值冲突',*ids)
+            self.report('未记：右侧'+error,*ids)
             return None
         if tier is not None:
             w.tier = tier
@@ -709,7 +952,8 @@ class Tracker:
         hits = self.matching_chests(ids,w.tier,w.parts)
         self.remember(ids,w.started,done,w.tier,w.parts)
         if not hits:
-            self.report('未记：奖励与候选档位冲突',*ids)
+            self.report('未记：图像与候选档位冲突' if not self.matching_chests(ids,w.tier,{})
+                        else '未记：奖励数值与候选档位不符',*ids)
             return None
         if len(hits)==1:
             n = hits[0]
@@ -718,7 +962,14 @@ class Tracker:
                 return None
             if self.reward_verified(w,n,loot,rewards,effect):
                 return n,'开箱动画和新奖励' if effect else '右侧新奖励复核'
-        self.report('等待：新奖励需复核档位和数字',*ids)
+        if len(hits)>1:
+            self.report('等待：新奖励尚不能区分邻箱',*ids)
+        elif w.verified:
+            self.report('等待：完整数值待下一帧复核',*ids)
+        elif w.strong_at is None and w.tier is None:
+            self.report('等待：缺少近距离可靠定位或图像档位',*ids)
+        else:
+            self.report('等待：新奖励缺少完整数值或图像复核',*ids)
         self.watch = w
         return None
 
@@ -743,102 +994,242 @@ class Tracker:
                 return False
         # 纯文字需要三个完整数值，且下一帧仍能读到相符的数字。
         if w.parts==CHEST_LOOT[category]:
-            if w.verified and (loot==PRECIOUS if category=='珍藏' else any(v is not None for v in loot.values())):
+            # 本帧已通过合流冲突检查，珍藏箱不需要在一帧内再读齐三行。
+            if w.verified and any(v is not None for v in loot.values()):
                 return True
             w.verified = True
         return False
 
-    def near_street(self,fix: Fix | None,under: bool) -> int | None:
+    def near_street(self,fix: Fix | None,under: bool,*,approach: bool = False) -> int | None:
         if not fix or fix.score<.45:
             return None
         # 已记过的邻点也参与排歧，不能把旧奖励分给旁边的未收点。
+        radius = PACKAGE_APPROACH if approach else 10
         near = [(n,d) for n,s in self.street.items()
-                if s.underground==under and (d:=math.hypot(s.x-fix.x,s.y-fix.y))<=10]
+                if s.underground==under and (d:=math.hypot(s.x-fix.x,s.y-fix.y))<=radius]
         if len(near)!=1:
             return None
         n,d = near[0]
-        if d>6 or INFO.get(n,{}).get('ambiguous'):
+        if INFO.get(n,{}).get('ambiguous'):
             return None
+        if approach:
+            return n if not under and self.street[n].category=='包裹' and fix.score>=.60 and d>PROMPT_RADIUS else None
         if self.street[n].category=='包裹':
-            return n if fix.score>=.60 else None
+            return n if (d<=6 and fix.score>=.55) or (d<=PROMPT_RADIUS and fix.score>=.60) else None
         # 邮筒与基础箱的奖励相同。交互范围重叠时不按距离猜。
-        p = self.street[n]
-        if any(s.underground==under and s.category in (*CHESTS,'节庆箱','保险箱','密码箱','解谜')
-               and math.hypot(s.x-p.x,s.y-p.y)<=12 for s in self.spots.values()):
+        if d>(PROMPT_RADIUS if fix.score>=.65 else 6) or not self.isolated_source(n,fix):
             return None
         return n
 
-    def package_path(self,w: StreetWatch,fix: Fix | None,now: float) -> bool:
-        # 只在明确读到包裹奖励后查轨迹。途中经过第二个街头收集点时放弃归属。
+    def package_path(self,w: StreetWatch,fix: Fix | None,now: float,*,moving: bool=True) -> bool:
+        # 等动画期间也要保留连续的跑动轨迹，途中经过第二个收集点时放弃归属。
         p = self.street[w.num]
-        if (p.category!='包裹' or p.underground or not fix or fix.score<.60
-                or math.hypot(fix.x-p.x,fix.y-p.y)>32 or not self.running(w.last,now)):
+        if (p.category!='包裹' or w.misses or p.underground or not fix or fix.score<.60
+                or math.hypot(fix.x-p.x,fix.y-p.y)>32 or not self.running(w.last,now,allow_still=not moving)):
             return False
-        path = [pos.fix for pos in self.positions if w.last<pos.at<=now]
+        return self.single_package_path(w,fix,now,32)
+
+    def single_package_path(self,w: StreetWatch,fix: Fix,now: float,radius: int) -> bool:
+        # 两次读字的位置可能相同，中间的小地图却已经经过邻点。遮挡宽限仍由 hold_street 控制。
+        p = self.street[w.num]
+        path = [pos.fix for pos in self.positions if w.last<pos.at<=now and pos.fix]
         path.append(fix)
-        if any(not point or math.hypot(point.x-p.x,point.y-p.y)>32 for point in path):
+        if any(math.hypot(point.x-p.x,point.y-p.y)>radius for point in path):
             return False
-        return not any(n!=w.num and not s.underground and math.hypot(s.x-p.x,s.y-p.y)<=42
+        return not any(n!=w.num and s.underground==p.underground and math.hypot(s.x-p.x,s.y-p.y)<=radius+10
                        and any(math.hypot(point.x-s.x,point.y-s.y)<=10 for point in path)
                        for n,s in self.street.items())
 
-    def street_event(self,fix,under,now,done,rewards,loot,other,tier) -> tuple[int,str] | None:
-        w,self.street_watch = self.street_watch,None
-        # Windows 识别会在汉字之间插入空格。保留乘号，避免把任务计数当作奖励。
-        package = any(re.fullmatch(r'迷失包裹[×✕xX]1',''.join(unicodedata.normalize('NFKC',line).split()))
-                      for line in rewards)
-        fresh = now-self.last_package>4
-        if package:
-            self.last_package = now
-        n = self.near_street(fix,under)
-        if (package and fresh and not under and w and w.clean and n is None
-                and 0<now-w.last<=STREET_WINDOW and self.package_path(w,fix,now)):
-            n = w.num
-        if w and w.num!=n and self.street[w.num].category=='邮筒' and (loot or w.paid is not None):
-            self.report('未记：邮筒奖励期间位置丢失或目标变化',w.num)
-        if (n is None or n in done or n in self.suppressed or self.chest or self.lock or self.last_event
-                or tier is not None or loot is None or POSITIVE.search(other) or NEGATIVE.search(other)
-                or CHEST_ACTION.search(other) or LOCK_ACTION.search(other) or CODE_ACTION.search(other)):
+    def entered_package(self,entry: StreetWatch | None,n: int,fix: Fix,now: float) -> bool:
+        # 奖励恰好出现在进圈的第一张文字帧时，必须有更早的小地图帧确认已经进圈。
+        if not entry or entry.num!=n or not 0<now-entry.last<=STREET_GRACE:
+            return False
+        if (fix.score<.60 or not self.running(entry.last,now,allow_still=True)
+                or not self.single_package_path(entry,fix,now,PACKAGE_APPROACH)):
+            return False
+        # 本次截取文字前刚更新的小地图不能当作上一次进圈证据。
+        return any(entry.last<pos.at<=now-.05 and self.near_street(pos.fix,False)==n for pos in self.positions)
+
+    def hold_street(self,w: StreetWatch,fix: Fix | None,now: float) -> None:
+        # 漏一帧只保留已有证据，不能计入空栏、读数或延长任何计时。
+        p = self.street[w.num]
+        kind = '邮筒' if p.category=='邮筒' else '包裹'
+        if w.misses or not 0<now-w.last<=STREET_GRACE:
+            self.report(f'未记：{kind}遮挡持续过久',w.num)
+            return
+        if fix:
+            if math.hypot(p.x-fix.x,p.y-fix.y)>PROMPT_RADIUS:
+                self.report(f'未记：已离开{kind}范围',w.num)
+                return
+            if kind=='邮筒' and not self.isolated_source(w.num,fix):
+                self.report('未记：邮筒交互范围出现其他奖励来源',w.num)
+                return
+            if any(n!=w.num and s.underground==p.underground and math.hypot(s.x-fix.x,s.y-fix.y)<=10
+                   for n,s in self.street.items()):
+                self.report(f'未记：{kind}附近出现其他收集点',w.num)
+                return
+        w.misses += 1
+        self.street_watch = w
+        reason = '定位中断' if not fix else '定位偏弱' if fix.score<.45 else '短暂遮挡或偏移'
+        self.report(f'等待：{kind}{reason}，保留上次读数',w.num)
+
+    def mailbox_event(self,w: StreetWatch,fix: Fix | None,now: float,rewards: list[str],
+                      located: bool) -> tuple[int,str] | None:
+        # MB0106 实测错字只校正名称，数值必须实际读出。
+        loot = chest_loot([row.replace('反应釜品体','反应釜晶体').replace('反应签品体','反应釜晶体')
+                           .replace('盗益司','盎司') for row in rewards])
+        if loot is None or conflicting_loot(loot,'基础'):
+            self.report('未记：邮筒同项奖励数值冲突' if loot is None else '未记：邮筒奖励数值与基础档不符',w.num)
             return None
-        mailbox = self.street[n].category=='邮筒'
-        if mailbox and rewards:
-            # MB0106 的奖励名有实测错字，数值仍须由原行读出。
-            loot = chest_loot([row.replace('反应釜品体','反应釜晶体').replace('反应签品体','反应釜晶体')
-                               .replace('盗益司','盎司') for row in rewards])
-            if loot is None:
-                self.report('未记：邮筒同项奖励数值冲突',n)
+        if w.paid is not None and now-w.paid>MAIL_WINDOW:
+            self.report('未记：邮筒奖励合流超时',w.num)
+            return None
+        if not loot and w.paid is None and any(QUANTITY.search(row) for row in rewards):
+            if w.clean<2 or not all(re.fullmatch(r'.*[×✕xX]\s*2\s*',row) for row in rewards):
+                self.report('未记：邮筒已有其他物品奖励',w.num)
                 return None
-        if not w or w.num!=n or not 0<now-w.last<=STREET_WINDOW:
-            w = StreetWatch(n,now)
-            self.report('扫描：附近有邮筒' if mailbox else '扫描：附近有迷失包裹',n)
-        w.last = now
-        if not loot and not package and w.paid is None:
-            if now-self.last_loot>1.5 and fresh:
-                w.clean += 1
-                self.street_watch = w
+            w.paid = now
+        if not located or (not loot and w.paid is not None):
+            self.hold_street(w,fix,now)
             return None
-        if not mailbox:
-            if package and fresh and not loot and w.clean:
-                return n,'迷失包裹拾取奖励'
-            if package:
-                self.report('未记：包裹奖励已存在或缺少拾取前定位',n)
+        w.last,w.misses = now,0
+        if not loot:
+            if now-self.last_loot>1.5 and now-self.last_package>4:
+                w.clean = min(2,w.clean+1)
+            self.street_watch = w
+            self.report('等待：邮筒奖励栏为空' if not rewards else '等待：邮筒奖励栏未读出有效行',w.num)
             return None
-        if package or w.clean<2 or not loot or conflicting_loot(loot,'基础'):
-            self.report('未记：邮筒缺少连续空奖励栏或奖励不符',n)
+        if w.clean<2:
+            self.report('未记：邮筒空奖励栏不足两帧',w.num)
             return None
-        # 奖励逐行出现。只合并第一行起的短窗口，重复出现的行不续期。
         if w.paid is None:
             w.paid = now
-        if now-w.paid>STREET_WINDOW or not merge_loot(w.parts,loot):
-            self.report('未记：邮筒奖励超时或数值冲突',n)
+        error = merge_error(w.parts,loot,now-w.paid,MAIL_WINDOW)
+        if error:
+            self.report('未记：邮筒'+error,w.num)
             return None
-        if sum(v is not None for v in loot.values())>=2:
-            w.reads += 1
-            w.extra |= any(re.search(r'[×✕xX]\s*2\s*$',line) for line in rewards)
-        if w.reads>=2 and w.parts==BASIC and w.extra:
-            return n,'邮筒附近两帧新奖励'
-        self.report('等待：邮筒新奖励待复核' if w.reads<2 else '等待：邮筒缺少完整数值或额外物品',n)
+        w.reads += int(any(value is not None for value in loot.values()))
+        if w.reads>=2 and w.parts==BASIC:
+            return w.num,'邮筒附近两帧新奖励'
+        self.report('等待：邮筒数字不足两帧' if w.reads<2 else '等待：邮筒缺少完整数值',w.num)
         self.street_watch = w
+        return None
+
+    def valid_street_watch(self,w: StreetWatch,fix: Fix | None,under: bool,now: float,done: Collection[int]) -> bool:
+        point = self.street[w.num]
+        if point.underground!=under or w.num in done or w.num in self.suppressed:
+            return False
+        elapsed = now-w.last
+        if w.misses and elapsed>STREET_GRACE:
+            self.report('未记：街头收集遮挡后定位恢复超时',w.num)
+            return False
+        if 0<elapsed<=(MAIL_WINDOW if w.paid is not None else STREET_WINDOW):
+            return True
+        if point.category=='包裹':
+            # 只让连续定位覆盖的拾取动画等到跑动窗口上限，过期的文字结果仍由 late_street 拒绝。
+            if w.clean and STREET_WINDOW<elapsed<=RUN_WAIT and self.package_path(w,fix,now,moving=False):
+                return True
+            reason = '包裹等待奖励超时' if elapsed>RUN_WAIT else '包裹等待期间定位不连续或经过邻点'
+        else:
+            reason = '邮筒奖励合流超时' if w.paid is not None else '街头收集定位间隔超时'
+        self.report('未记：'+reason,w.num)
+        return False
+
+    def reject_package(self,n: int | None,now: float,rewards: list[str]) -> bool:
+        # 淡出时任务前缀或第二位数可能先消失，不能让下一帧把旧提示认成新拾取。
+        if not rewards or not re.search(PACKAGE_NAME,clean(''.join(rewards))):
+            return False
+        reason = package_conflict(rewards)
+        if not reason:
+            return False
+        self.last_package = now
+        if n is not None and self.street[n].category=='包裹':
+            self.report('未记：'+reason,n)
+        return True
+
+    def street_event(self,fix,under,now,done,rewards,loot,other,tier) -> tuple[int,str] | None:
+        w,self.street_watch = self.street_watch,None
+        entry,self.package_entry = self.package_entry,None
+        package = package_reward(rewards)
+        fresh = now-self.last_package>4
+        n = self.near_street(fix,under)
+        if package:
+            self.last_package = now
+        elif self.reject_package(n,now,rewards):
+            return None
+        if not w and n is None:
+            if (not rewards and not other and tier is None and fresh and now-self.last_loot>1.5
+                    and not (self.lock or self.chest or self.last_event)):
+                ahead = self.near_street(fix,under,approach=True)
+                if ahead is not None and ahead not in done and ahead not in self.suppressed:
+                    self.package_entry = StreetWatch(ahead,now)
+            if package and fresh:
+                if not fix or fix.score<.55:
+                    self.report('未记：包裹奖励弹出时定位偏弱' if fix else '未记：包裹奖励弹出时缺少定位')
+                else:
+                    self.report('未记：包裹奖励弹出前没有唯一近点')
+            return None
+        if (self.chest or self.lock or self.last_event or tier is not None or loot is None
+                or any(rx.search(other) for rx in (POSITIVE,NEGATIVE,CHEST_ACTION,LOCK_ACTION,CODE_ACTION,CODE_FAIL))):
+            if w:
+                self.report('未记：街头收集奖励数值冲突' if loot is None else '未记：街头收集出现其他交互或结果',w.num)
+            return None
+        if w and not self.valid_street_watch(w,fix,under,now,done):
+            w = None
+        if n is None and w:
+            return self.street_departure(w,fix,now,rewards,loot,package,fresh)
+        if n is None or n in done or n in self.suppressed:
+            return None
+        mailbox = self.street[n].category=='邮筒'
+        if not w or w.num!=n:
+            if w:
+                self.report('未记：街头收集目标变化',w.num)
+            w = StreetWatch(n,now)
+            self.report('扫描：附近有邮筒' if mailbox else '扫描：附近有迷失包裹',n)
+        if mailbox:
+            if package:
+                self.report('未记：邮筒附近出现包裹奖励',n)
+                return None
+            return self.mailbox_event(w,fix,now,rewards,True)
+        if loot:
+            self.report('未记：包裹附近出现其他奖励',n)
+        elif package:
+            if fresh and w.clean and not self.single_package_path(w,fix,now,PACKAGE_APPROACH):
+                self.report('未记：包裹拾取前离开近点或经过邻点',n)
+                return None
+            if fresh and (w.clean or self.entered_package(entry,n,fix,now)):
+                return n,'迷失包裹拾取奖励'
+            self.report('未记：包裹奖励已存在' if not fresh else '未记：缺少拾取前定位',n)
+        elif now-self.last_loot>1.5 and fresh:
+            w.last,w.clean,w.misses = now,1,0
+            self.street_watch = w
+            self.report('等待：包裹奖励栏未读出拾取字样' if rewards else '等待：包裹奖励栏为空',n)
+        return None
+
+    def street_departure(self,w: StreetWatch,fix: Fix | None,now: float,rewards: list[str],
+                         loot,package: bool,fresh: bool) -> tuple[int,str] | None:
+        p = self.street[w.num]
+        if p.category=='邮筒':
+            if not package:
+                return self.mailbox_event(w,fix,now,rewards,False)
+            reason = '邮筒附近出现包裹奖励'
+        elif loot:
+            reason = '包裹附近出现其他奖励'
+        elif not fix or fix.score<.60:
+            if not package:
+                self.hold_street(w,fix,now)
+                return None
+            reason = '包裹奖励弹出时缺少定位' if not fix else '包裹奖励弹出时定位偏弱'
+        elif math.hypot(fix.x-p.x,fix.y-p.y)>32:
+            reason = '已离开包裹范围'
+        elif w.clean and self.package_path(w,fix,now,moving=package):
+            if package and fresh:
+                return w.num,'迷失包裹拾取奖励'
+            self.street_watch = w
+            return None
+        else:
+            reason = '包裹跑动轨迹中断或经过邻点'
+        self.report('未记：'+reason,w.num)
         return None
 
     def late_street(self,regions,fix: Fix,current: Fix | None,at: float,now: float,done) -> tuple[int,str] | None:
@@ -846,10 +1237,13 @@ class Tracker:
         w = self.street_watch
         if not w or not w.clean:
             return None
-        if (now-at>STREET_WINDOW or not 0<at-w.last<=STREET_WINDOW
-                or (self.near_street(current,False)!=w.num and not self.package_path(w,current,now))
+        if now-at>STREET_WINDOW or not 0<at-w.last<=STREET_WINDOW:
+            self.report('未记：街头收集识别超时',w.num)
+            self.street_watch = None
+            return None
+        if ((self.near_street(current,False)!=w.num and not self.package_path(w,current,now))
                 or (self.near_street(fix,False)!=w.num and not self.package_path(w,fix,at))):
-            self.report('未记：街头收集识别超时或位置变化',w.num)
+            self.report('未记：街头收集识别期间位置变化',w.num)
             self.street_watch = None
             return None
         rewards = regions[2]
@@ -862,6 +1256,78 @@ class Tracker:
             self.last_loot = at
         return event
 
+    def near_puzzle(self,name: str,fix: Fix | None,under: bool) -> int | None:
+        if not fix or fix.score<.60:
+            return None
+        ids = [n for n in self.names.get(name,()) if (s:=self.spots[n]).underground==under
+               and math.hypot(s.x-fix.x,s.y-fix.y)<=12]
+        return ids[0] if len(ids)==1 else None
+
+    def scene_clear(self,n: int,fix: Fix) -> bool:
+        # SS0602 距珍藏箱约 12 像素。按玩家实际位置排除箱子交互区，已收邻箱也算。
+        spot = self.spots[n]
+        for k,p in self.spots.items():
+            if k==n or p.underground!=spot.underground:
+                continue
+            if p.category in ('精工','保险箱','密码箱','解谜') and math.hypot(p.x-spot.x,p.y-spot.y)<=18:
+                return False
+            if p.category in (*CHESTS,'节庆箱','保险箱','密码箱','邮筒') and math.hypot(p.x-fix.x,p.y-fix.y)<=6:
+                return False
+        return True
+
+    def scene_event(self,tasks,banner,rewards,fix,under,now,done,other,tier,effect) -> tuple[int,str] | None:
+        w,self.scene = self.scene,None
+        # 只用完整任务标题起步。OCR 偶尔把「重」读成 0 或标点，残字不能算作任务消失。
+        active = any(re.fullmatch(r'\d?重现街景',clean(line)) for line in tasks)
+        if (not (active or w) or self.chest or self.lock or self.last_event or effect or tier not in (None,1)
+                or any(rx.search(other) for rx in (NEGATIVE,POSITIVE,CHEST_ACTION,LOCK_ACTION,CODE_ACTION,CODE_FAIL))):
+            return None
+        n = self.near_puzzle('重现街景',fix,under)
+        if (n is None or n in done or n in self.suppressed or not self.scene_clear(n,fix)
+                or (w and self.crossed((),w.seen,now))):
+            return None
+        # 书签的独立「×2」会紧跟残缺的「盎司」行，不能跨行拼成 2 盎司。
+        rows = [clean(row).replace('反应釜品体','反应釜晶体').replace('反应签品体','反应釜晶体')
+                for row in rewards if not re.fullmatch(r'\s*[×✕xX]\s*2\s*',row)]
+        # 声望值进度条的分子、分母不是本次奖励。只接实测的增量形式。
+        for line in banner:
+            match = re.fullmatch(r'声望值[+＋礻](\d+)', ''.join(line.split()))
+            if match:
+                rows.append('声望x'+match[1])
+        loot = chest_loot(rows)
+        if loot is None or conflicting_loot(loot,'精工'):
+            return None
+        book = any(re.search('万物研究|蓝钢书|钢书签|进阶篇',clean(row)) for row in rewards)
+        double = any(re.search(r'[×✕xX]\s*2\s*$',row) for row in rewards)
+        if not w or w.num!=n or (w.paid is None and now-w.seen>7):
+            w = SceneWatch(n,now)
+        if not loot and not book and not double and tier is None and w.paid is None:
+            if active and now-self.last_loot>1.2:
+                w.clean = w.clean+1 if now-w.seen<=1.6 else 1
+                w.seen = now
+                if w.clean==2:
+                    self.report('扫描：已确认重现街景目标',n)
+            if w.clean:
+                self.scene = w
+            return None
+        if w.clean<2:
+            return None
+        if w.paid is None:
+            w.paid = now
+        if now-w.paid>4 or not merge_loot(w.parts,loot):
+            return None
+        w.book |= book
+        w.double |= double
+        if '街景' in clean(''.join(tasks)):
+            w.missing = 0
+        elif rewards and (loot or book or double):
+            w.missing += 1
+        if (w.missing>=2 and w.book and w.double
+                and sum(v is not None for v in w.parts.values())>=2):
+            return n,'重现街景目标消失和新奖励'
+        self.scene = w
+        return None
+
     def wall_event(self,tasks,rewards,fix,under,now,done,other,tier) -> tuple[int,str] | None:
         # WG1102 通关没有完成横幅。只在连续看清小游戏目标后核对新奖励。
         prior,self.wall = self.wall,None
@@ -871,11 +1337,9 @@ class Tracker:
                 or self.last_event or tier not in (None,1) or CODE_FAIL.search(task+other)
                 or NEGATIVE.search(other) or POSITIVE.search(other) or CHEST_ACTION.search(other)):
             return None
-        ids = [n for n in self.names.get('墙壁上的游戏',()) if (s:=self.spots[n]).underground==under
-               and math.hypot(s.x-fix.x,s.y-fix.y)<=12]
-        if len(ids)!=1 or ids[0] in done or ids[0] in self.suppressed:
+        n = self.near_puzzle('墙壁上的游戏',fix,under)
+        if n is None or n in done or n in self.suppressed:
             return None
-        n = ids[0]
         count = prior[2] if prior and prior[0]==n and 0<now-prior[1]<=1.6 else 0
         if active:
             if chest_loot(rewards)=={} and tier is None and now-self.last_loot>1.2:
@@ -897,6 +1361,16 @@ class Tracker:
             return n,'墙壁游戏目标消失和新奖励'
         return None
 
+    def missing_prompt(self,fix: Fix,done: set[int],prompt: str) -> None:
+        n = self.near_lock(fix,False)
+        reason = '交互字样未匹配' if prompt else '交互栏未读出'
+        if n is not None and n not in done and n not in self.suppressed:
+            self.report('等待：锁箱'+reason,n)
+        else:
+            ids = tuple(k for k in self.near_chests(fix,False) if k not in done and k not in self.suppressed)
+            if ids:
+                self.report('等待：宝箱'+reason,*ids)
+
     def feed(self,regions,fix,under,now,done,tier=None,effect=False) -> tuple[int,str]|None:
         tasks,banner,rewards = regions[:3]
         prompt = clean(''.join(regions[3])) if len(regions)>3 else ''
@@ -913,11 +1387,16 @@ class Tracker:
         self.last_time = now
         if not under:
             self.check_path(fix,now)
+            if (fix and len(regions)>3 and not self.lock and not self.chest and not text and loot=={}
+                    and tier is None and not any(rx.search(prompt) for rx in (CHEST_ACTION,LOCK_ACTION,CODE_ACTION))):
+                self.missing_prompt(fix,done,prompt)
         fallback = None
-        other = text+prompt
+        other = ('解谜完成' if text in PUZZLE_BANNERS else text)+prompt
         street = self.street_event(fix,under,now,done,rewards,loot,other,tier)
         wall = self.wall_event(tasks,rewards,fix,under,now,done,other,tier)
+        scene = self.scene_event(tasks,banner,rewards,fix,under,now,done,other,tier,effect)
         if (len(regions)>3 and not under and not self.lock and not self.last_event
+                and not (CHEST_ACTION.search(prompt) and (loot!={} or tier is not None))
                 and not (CODE_ACTION.search(other) or LOCK_ACTION.search(other) or CODE_FAIL.search(other)
                          or CODE_RESULT.search(other) or NEGATIVE.search(other) or POSITIVE.search(other))):
             fallback = self.reward_event(fix,now,loot,tier,done,rewards,effect)
@@ -925,36 +1404,42 @@ class Tracker:
             self.watch = None
             if under or self.lock or other:
                 self.recent = None
-        if loot or loot is None or tier is not None:
+        if loot!={} or tier is not None or any(QUANTITY.search(row) for row in rewards):
             self.last_loot = now
         self.tracking(tasks,now,done)
         # 奖励栏短暂漏字不会让原奖励重新变成新奖励。
         self.task_rewards = {k:t for k,t in self.task_rewards.items() if now-t<=1.2}
-        seen = {k.replace('x','').replace('X','') for k in REWARD.findall(clean(''.join(rewards)))}
+        matches = REWARD.findall(clean(''.join(rewards))) if loot is not None else ()
+        seen = {k.replace('x','').replace('X','') for k in matches}
         fresh = seen-self.task_rewards.keys()
         self.task_rewards.update(dict.fromkeys(seen,now))
-        opened = self.safe_event(fix,under,now,prompt,text,loot,rewards,done)
+        had_chest = self.chest is not None
+        opened = self.safe_event(fix,under,now,prompt,text,loot,rewards,done,tier)
         if not opened:
             opened = self.chest_event(fix,under,now,prompt,text,loot,done,tier)
-        opened = opened or fallback or street or wall
+        if had_chest and not self.chest:
+            # 明确交互被反证取消时，同一帧的右侧奖励不能绕开这次拒绝。
+            fallback = None
+        opened = opened or fallback or street or wall or scene
         if opened:
+            self.scene = None
             self.prompts.pop(opened[0],None)
             self.recent = None
             self.watch = None
             self.parts.clear()
-            self.last_event = self.chest = None
+            self.last_event = self.chest = self.first_part = None
             return opened
+        return self.completion_event(banner,fix,under,now,done,prompt,fresh)
+
+    def completion_event(self,banner: list[str],fix: Fix | None,under: bool,now: float,
+                         done: set[int],prompt: str,fresh: set[str]) -> tuple[int,str] | None:
         n = self.identify(banner,fix,under)
         last = self.last_event
-        if not text and not prompt:
-            self.suppressed.clear()
         if last and now-last[1]>.95:
             self.report('未记：完成提示未能复核',last[0])
             last = self.last_event = None
         if n is None:
-            if text or prompt or self.chest or self.lock:
-                if POSITIVE.search(text):
-                    self.report('未记：完成提示不明确或位置有歧义')
+            if any(banner) or prompt or self.chest or self.lock:
                 self.last_event = None
             elif last and last[0] not in done and last[0] not in self.suppressed and QUESTS.get(last[0],{}).get('role'):
                 # 只接续带任务名的完成横幅。单独晶体奖励也可能来自开箱。

@@ -135,7 +135,7 @@ class Atlas:
             self.underground()
         else:
             self.surface()
-        r.label(446, 571, 'Gucia Library  ·  Hyperlayer  /  非官方资料', 9.5, p['muted'], 'center')
+        r.label(446, 571, '独立工具 · 与 Gucia Library 无合作关系', 9.5, p['muted'], 'center')
 
     def show(self, key, center, size, crop=None, radius=14):
         r = self.r

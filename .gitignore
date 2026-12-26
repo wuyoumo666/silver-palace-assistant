@@ -4,14 +4,33 @@
 !/LICENSE
 !/README.md
 !/requirements.txt
+!/docs/
 !/outputs/
 !/work/
 
+/docs/*
+!/docs/island-gamepad.png
+!/docs/04-ingame-island-nav.gif
+!/docs/02-dynamic-island.gif
+!/docs/01-overview-theme.gif
+!/docs/shot-01-radar-dark.png
+!/docs/shot-02-radar-light.png
+!/docs/shot-03-quests.png
+!/docs/shot-04-targets-records.png
+!/docs/shot-05-records.png
+!/docs/shot-06-keybindings.png
+
 /outputs/*
 !/outputs/*.py
+!/outputs/ui/
+!/outputs/ui/index.html
+!/outputs/ui/icon.svg
+!/outputs/ui/icon.png
+!/outputs/ui/app.ico
 !/outputs/radar.pyw
 !/outputs/read_tasks.ps1
 !/outputs/启动寻宝雷达.cmd
+!/outputs/以管理员身份启动寻宝雷达.cmd
 !/outputs/寻宝雷达使用说明.txt
 
 /work/*

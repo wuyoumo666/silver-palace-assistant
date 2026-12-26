@@ -1,13 +1,13 @@
 白银之城 · 寻宝雷达
 v0.2.0  ·  Windows x64  ·  免安装版 / 源码版
 
-首次导入 Gucia Library 地图
+首次导入本地地图包
 
-感谢五号（Hyperlayer）制作的 Gucia Library 免费全收集地图。原版支持实景对照、萤火虫路线引导和分区查漏，解压后用浏览器打开 index.html 就能独立使用。喜欢这张地图，欢迎到原项目点个 Star。
-作者仓库 https://github.com/Mercynuonuo/gucia-library-map
-将助手 ZIP 全部解压后，双击「寻宝雷达.exe」。保留同目录的 _internal 文件夹。首次启动请核对来源和 ZIP 的 SHA-256。助手不含第三方地图包、点位库或实景图。
-点「直接下载 Gucia Library 地图 ZIP」。浏览器下载完成后，从「下载」文件夹把地图 ZIP 拖到助手窗口，松开即可导入，不用解压。也可以拖入已解压的地图文件夹、点检测到的地图包，或手动选择。若下载没开始，请点作者主页，再点 Code → Download ZIP。
-点「更多设置 → 更新地图包」，把新版地图 ZIP 拖进窗口，更新成功后助手重开，保留原 Library 进度与按键。点「打开数据文件夹」即可查看 library-map 地图和 library-user 存档。进度 JSON 请另行导入。
+声明：本工具为玩家独立开发的开源项目，与游戏官方及 Gucia Library（五号 / Hyperlayer）无任何合作、授权或推荐关系。本程序不含第三方地图包、点位库或实景图，仅作本机文件读取；使用外部地图包请自行遵守原作者的许可范围。
+原项目仓库 https://github.com/Mercynuonuo/gucia-library-map
+将助手 ZIP 全部解压后，双击「寻宝雷达.exe」。保留同目录的 _internal 文件夹。首次启动请核对来源和 ZIP 的 SHA-256。
+点「前往 Gucia Library 发布页（去原页下载）」。打开网页后，点击页面开头的「离线玩家包 / Offline ZIP」，或拉到底部 Assets 下载 Gucia-Library-v*-Web.zip（注意不要选 .apk 或 .sha256；也可在作者仓库主页点 Code → Download ZIP）。下载完成后不用解压，切回助手点自动检测到的地图包，或直接从「下载」文件夹把 ZIP 拖到助手窗口松开即可导入；也支持手动选择 ZIP 或已解压文件夹。
+点「更多设置 → 更新地图包」，按同样步骤把新版地图 ZIP 拖进窗口，更新成功后助手重开，保留原 Library 进度与按键。点「打开数据文件夹」即可查看 library-map 地图和 library-user 存档。进度 JSON 请另行导入。
 源码版已有旧版资料时，正常双击仍使用旧版；拖入地图包会单独启动 Library 版，两套存档相互独立。
 导入后可按地表主街指路，并匹配 22 个差事、17 个轶闻的简明步骤。靠近屋顶或小巷请结合实景判断，路网无法匹配时显示直线方向。旧版独有点位以实际导入内容为准。
 
@@ -135,4 +135,4 @@ SilverPalace.life 机关教程  https://silverpalace.life/zh-hans/database/tutor
 SilverPalace.life  https://silverpalace.life/zh-hans/map/
 SilverPalace.life 任务与推理  https://silverpalace.life/zh-hans/database/quests/
 白银之城 Wiki 委托与对话  https://sp.csxylic.com/commissions/31083/
-均为非官方资料。地图、图册和任务攻略可离线使用，地图导入在本机完成，点击来源链接时会打开浏览器。
+均为非官方资料，本工具与上述网站及作者均无合作、授权或推荐关系。地图、图册和任务攻略可离线使用，地图导入在本机完成，点击来源链接时会打开浏览器。

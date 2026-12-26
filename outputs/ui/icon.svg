@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#272a36"/>
+      <stop offset="55%" stop-color="#171922"/>
+      <stop offset="100%" stop-color="#0f1016"/>
+    </linearGradient>
+    <linearGradient id="glint" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="goldTop" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7e2b2"/>
+      <stop offset="50%" stop-color="#dfb973"/>
+      <stop offset="100%" stop-color="#b5893e"/>
+    </linearGradient>
+    <linearGradient id="goldBody" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#d4ad64"/>
+      <stop offset="100%" stop-color="#9e7430"/>
+    </linearGradient>
+    <linearGradient id="clasp" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff0c8"/>
+      <stop offset="100%" stop-color="#d2a556"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#e3be76" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#e3be76" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Apple squircle obsidian tile -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="120" rx="56" fill="url(#glint)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="none" stroke="#e4c588" stroke-opacity="0.28" stroke-width="3"/>
+  <circle cx="128" cy="126" r="96" fill="url(#halo)"/>
+
+  <!-- Minimalist Treasure Chest Lid -->
+  <path d="M56 106 C56 80 76 68 128 68 C180 68 200 80 200 106 L200 116 L56 116 Z" fill="url(#goldTop)"/>
+  <!-- Lid vertical bands -->
+  <rect x="78" y="72" width="12" height="44" rx="4" fill="#171922" fill-opacity="0.26"/>
+  <rect x="166" y="72" width="12" height="44" rx="4" fill="#171922" fill-opacity="0.26"/>
+
+  <!-- Chest Lower Body -->
+  <rect x="56" y="124" width="144" height="66" rx="18" fill="url(#goldBody)"/>
+  <rect x="78" y="124" width="12" height="66" fill="#14161e" fill-opacity="0.28"/>
+  <rect x="166" y="124" width="12" height="66" fill="#14161e" fill-opacity="0.28"/>
+
+  <!-- Central Lock Clasp & Keyhole -->
+  <rect x="108" y="104" width="40" height="42" rx="11" fill="url(#clasp)" stroke="#14161e" stroke-width="5"/>
+  <circle cx="128" cy="121" r="6" fill="#171922"/>
+  <path d="M124.5 124 L131.5 124 L130 136 L126 136 Z" fill="#171922"/>
+</svg>

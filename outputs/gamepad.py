@@ -85,6 +85,11 @@ class Controls:
         self.desktop = True
         self.ocr = 'Windows'
         self.chests = self.region = True
+        self.motion_predict = True
+        self.guide_done = False
+        self.hud_lock = False
+        self.hud_scale = 1.0
+        self.hud_alpha = 1.0
         self.theme = 'dark'
         self.position: tuple[float,float] | str | None = None
         self.listening = None
@@ -110,6 +115,15 @@ class Controls:
             self.desktop = data.get('desktop') is not False
             self.chests = data.get('chests') is not False
             self.region = data.get('region') is not False
+            self.motion_predict = data.get('motion_predict') is not False
+            self.guide_done = bool(data.get('guide_done', False))
+            self.hud_lock = bool(data.get('hud_lock', False))
+            raw_scale = data.get('hud_scale', 1.0)
+            if isinstance(raw_scale, (int, float)) and not isinstance(raw_scale, bool):
+                self.hud_scale = round(max(0.8, min(1.3, float(raw_scale))), 2)
+            raw_alpha = data.get('hud_alpha', 1.0)
+            if isinstance(raw_alpha, (int, float)) and not isinstance(raw_alpha, bool):
+                self.hud_alpha = round(max(0.55, min(1.0, float(raw_alpha))), 2)
             if data.get('theme') in ('light','dark'):
                 self.theme = data['theme']
             pos = data.get('position')
@@ -135,7 +149,9 @@ class Controls:
         tmp = self.path.with_suffix('.tmp')
         data = dict(keys=self.keys,mode=self.mode,enabled=self.enabled,
                     desktop=self.desktop,ocr=self.ocr,bindings=self.bindings,chests=self.chests,
-                    region=self.region,position=self.position,theme=self.theme)
+                    region=self.region,motion_predict=self.motion_predict,guide_done=self.guide_done,
+                    hud_lock=self.hud_lock,hud_scale=self.hud_scale,hud_alpha=self.hud_alpha,
+                    position=self.position,theme=self.theme)
         try:
             tmp.write_text(json.dumps(data,ensure_ascii=False),'utf8')
             tmp.replace(self.path)

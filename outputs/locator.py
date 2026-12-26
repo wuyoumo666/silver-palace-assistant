@@ -3,6 +3,7 @@ from pathlib import Path
 import math
 import os
 import sys
+import time
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
@@ -112,10 +113,67 @@ class Locator:
         self.norm = self.coarse.norm(power)
         # detail 是范围在 -45 至 45 之间的整数差。只在计算定位小块时转回浮点。
         self.city = np.pad(detail(gray).astype(np.int8), 112)
-        self.last = None
+        self.motion_predict = True
+        self.reset()
+
+    def reset(self) -> None:
+        self.last: Fix | None = None
         self.candidate: Fix | None = None
+        self.last_time = 0.0
+        self.stop_motion()
+
+    def stop_motion(self) -> None:
+        self.last_speed: tuple[float, float] = (0.0, 0.0)
+        self.velocity: tuple[float, float] = (0.0, 0.0)
+
+    def _record_fix(self, hit: Fix | None) -> None:
+        now = time.monotonic()
+        if hit and self.motion_predict and self.last and self.last_time:
+            dt = now - self.last_time
+            dx, dy = hit.x - self.last.x, hit.y - self.last.y
+            if 0.03 <= dt <= 0.45 and 2 <= math.hypot(dx, dy) <= 24:
+                vx, vy = dx / dt, dy / dt
+                px, py = self.last_speed
+                speed, prev = math.hypot(vx,vy), math.hypot(px,py)
+                # 连续两步方向相近且速度没有骤变，才启用预测。
+                if prev*.5 <= speed <= prev*2 and vx*px+vy*py >= .9*speed*prev:
+                    ax, ay = self.velocity if self.velocity != (0.,0.) else self.last_speed
+                    self.velocity = (ax * .55 + vx * .45, ay * .55 + vy * .45)
+                else:
+                    self.velocity = (0.,0.)
+                self.last_speed = vx,vy
+            else:
+                self.stop_motion()
+        else:
+            self.stop_motion()
+        if hit:
+            self.last = hit
+            self.last_time = now
+
+    def predicted_center(self, now: float | None = None) -> tuple[int, int] | None:
+        if not (self.motion_predict and self.last and self.last_time):
+            return None
+        dt = (time.monotonic() if now is None else now) - self.last_time
+        if not (0.03 <= dt <= 0.45):
+            return None
+        dx, dy = self.velocity[0] * dt, self.velocity[1] * dt
+        step = math.hypot(dx, dy)
+        if step < 4.0:
+            return None
+        if step > 14.0:
+            scale = 14.0 / step
+            dx, dy = dx * scale, dy * scale
+        h, w = self.city.shape
+        px = max(0, min(w - 224, round(self.last.x + dx)))
+        py = max(0, min(h - 224, round(self.last.y + dy)))
+        if math.hypot(px-self.last.x,py-self.last.y) >= 4:
+            return px, py
+        return None
 
     def refine(self, frame: Image.Image, x: int, y: int, angle: int) -> Fix | None:
+        h, w = self.city.shape
+        x = max(0, min(w - 224, int(x)))
+        y = max(0, min(h - 224, int(y)))
         base, power = spectrum(self.city[y:y+224, x:x+224].astype(np.float32))
         hits = self.fine.matches(frame, angle, base, self.fine.norm(power))
         if not hits or hits[0].score < .37 or hits[0].score-hits[1].score < .08:
@@ -126,7 +184,7 @@ class Locator:
     def locate(self, image: Image.Image) -> Fix | None:
         hit = self.search(image)
         if hit:
-            self.last = hit
+            self._record_fix(hit)
         return hit
 
     def track(self, image: Image.Image) -> Fix | None:
@@ -135,9 +193,9 @@ class Locator:
         if hit and self.last and math.hypot(hit.x-self.last.x,hit.y-self.last.y)>24:
             if not prev or math.hypot(hit.x-prev.x,hit.y-prev.y)>10:
                 self.candidate = hit
+                self.stop_motion()
                 return None
-        if hit:
-            self.last = hit
+        self._record_fix(hit)
         return hit
 
     def search(self, image: Image.Image) -> Fix | None:
@@ -159,6 +217,11 @@ class Locator:
         if self.last:
             prev = self.last
             angles.sort(key=lambda a: abs((a - prev.angle + 180) % 360 - 180))
+            pred = self.predicted_center()
+            if pred:
+                hit = self.refine(frame, pred[0], pred[1], angles[0])
+                if hit:
+                    return hit
             hit = self.refine(frame, prev.x, prev.y, angles[0])
             if hit:
                 return hit

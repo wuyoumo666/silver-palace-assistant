@@ -1,6 +1,8 @@
 import sys
 import os
 import subprocess
+import threading
+from dataclasses import dataclass
 from ui_font import FAMILY
 import time
 from pathlib import Path
@@ -58,8 +60,10 @@ if __name__ == '__main__' and BASE == LIBRARY:
     (DATA_DIR / 'library-user').mkdir(exist_ok=True)
 
 from diagnostics import RecognitionLog, build_diagnosis, export_diagnosis
+from extras import (APP_VERSION, RESPAWN_HOURS, RespawnStore, ProfileStore,
+                    encode_share_code, decode_share_code, check_update)
 from task_reader import Reader
-from task_tracker import Tracker
+from task_tracker import PROMPT_RADIUS, Tracker
 import tkinter as tk
 import win32con as wc
 from tkinter import messagebox, filedialog
@@ -76,6 +80,7 @@ from desk import Desk
 from docking import place, snap
 from motion import PageMotion
 from guide import Guide, ease
+from island import compact_elevation
 from gamepad import Controls, KEYBOARD, START_HINT
 from play import Play
 from atlas_data import INFO, BY_ID, FLOORS, offset, relative, load_progress, export_progress
@@ -96,8 +101,87 @@ def direction(dx: float, dy: float) -> str:
     return ('上', '右上', '右', '右下', '下', '左下', '左', '左上')[i]
 
 
+@dataclass
+class LocationFrame:
+    image: Image.Image
+    context: tuple[int,int,bool]
+    at: float
+    predict: bool
+    pixels: bytes = b''
+    fix: Fix | None = None
+    reviewing: bool = False
+    error: Exception | None = None
+
+
+class LocationWorker:
+    """定位器只在工作线程内使用。输入和输出各留最新一帧。"""
+    def __init__(self, city: Image.Image):
+        self.condition = threading.Condition()
+        self.pending: LocationFrame | None = None
+        self.result: LocationFrame | None = None
+        self.context = None
+        self.closed = False
+        self.thread = threading.Thread(target=self.run,args=(city,),name='RadarLocator',daemon=True)
+        self.thread.start()
+
+    def submit(self, frame: LocationFrame) -> None:
+        with self.condition:
+            if not self.closed:
+                self.context = frame.context
+                self.pending = frame
+                self.condition.notify()
+
+    def take(self) -> LocationFrame | None:
+        with self.condition:
+            result,self.result = self.result,None
+            return result
+
+    def clear(self, close: bool = False) -> None:
+        with self.condition:
+            self.pending = self.result = self.context = None
+            self.closed |= close
+            self.condition.notify()
+
+    def run(self, city: Image.Image) -> None:
+        loc = previous = None
+        while True:
+            with self.condition:
+                self.condition.wait_for(lambda:self.closed or self.pending is not None
+                                        or (previous is not None and self.context is None))
+                if self.closed:
+                    return
+                if self.pending is None:
+                    previous = None
+                    continue
+                frame,self.pending = self.pending,None
+            try:
+                if loc is None:
+                    loc = Locator(city)
+                if previous is None or previous.context!=frame.context:
+                    loc.reset()
+                    previous = None
+                loc.motion_predict = frame.predict
+                frame.pixels = frame.image.tobytes()
+                if (previous and frame.pixels==previous.pixels and (previous.fix or previous.reviewing)):
+                    loc.stop_motion()
+                    frame.fix,frame.reviewing = previous.fix,previous.reviewing
+                else:
+                    frame.fix = loc.track(frame.image)
+                    frame.reviewing = loc.candidate is not None
+                previous = frame
+            except Exception as exc:
+                frame.error = exc
+                previous = None
+            with self.condition:
+                if frame.context==self.context:
+                    self.result = frame
+                else:
+                    previous = None
+            frame = None
+
+
 class Radar:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, *, auto_exit: bool = False):
         self.root = root
         self.scale = min(2.2, (root.winfo_screenheight()-102)/Desk.PAGE_H,
                          (root.winfo_screenwidth()-45)/Desk.PAGE_W, max(1.2,root.winfo_screenheight()/760))
@@ -122,15 +206,8 @@ class Radar:
         self.assets = TkAssetCache()
         self.ui = Desk(self)
         self.password = ''
-        self.done = json.loads(SAVE.read_text('utf8')) if SAVE.exists() else []
         self.extra_path = SAVE.with_name('gucia_extra.json')
-        self.extra = set(json.loads(self.extra_path.read_text('utf8'))) if self.extra_path.exists() else set()
-        # 旧版把部分任务和收集项存在网站独有点位中。读取时合并，第一次变更时再保存。
-        legacy = self.extra & BY_ID.keys()
-        self.done.extend(BY_ID[k] for k in sorted(legacy) if BY_ID[k] not in self.done)
-        self.extra -= legacy
-        self.legacy_quests = bool(legacy)
-        self.book = QuestPanel(self,SAVE)
+        self.load_quests()
         self.inferred = json.loads(AUTO.read_text('utf8')) if AUTO.exists() else []
         self.keep_path = SAVE.with_name('keep_visible.json')
         self.keep = set(json.loads(self.keep_path.read_text('utf8'))) if self.keep_path.exists() else set()
@@ -164,8 +241,17 @@ class Radar:
             except (OSError, ValueError, TypeError):
                 pass
         self._last_backup = 0.0
+        self.respawns = RespawnStore(SAVE.with_name('respawn.json'))
+        self.profiles = ProfileStore(SAVE.parent)
+        self.web_panel = None
         self.next_scan = 0.
+        self.fast_target = None
         self.scan_session = 0
+        self.scan_window: int | None = None
+        self.worker: LocationWorker | None = None
+        self.location_context = None
+        self.next_frame = 0.
+        self.last_location = None
         self.last_frame = None
         self.frame_time = 0.
         root.bind('<Destroy>',self.on_destroy,add='+')
@@ -180,6 +266,12 @@ class Radar:
         self.restart = self.closing = self.minimized = False
         root.protocol('WM_DELETE_WINDOW',self.request_close)
         root.title('白银之城 · 寻宝雷达')
+        ico = ROOT / 'ui' / 'app.ico'
+        if ico.is_file():
+            try:
+                root.iconbitmap(default=str(ico))
+            except tk.TclError:
+                pass
         root.overrideredirect(True)
         root.attributes('-transparentcolor',Desk.KEY)
         root.resizable(False,False)
@@ -193,7 +285,8 @@ class Radar:
         self.cv.bind('<Motion>',self.ui.point)
         self.cv.bind('<Leave>',lambda _:self.ui.point())
         root.bind('<Escape>',self.escape)
-        self.render()
+        if not auto_exit:
+            self.render()
 
     @cached_property
     def city(self) -> Image.Image:
@@ -210,7 +303,9 @@ class Radar:
 
     @cached_property
     def locator(self) -> Locator:
-        return Locator(self.city)
+        loc = Locator(self.city)
+        loc.motion_predict = self.pad.motion_predict
+        return loc
 
     @cached_property
     def observer(self) -> Observer:
@@ -225,6 +320,101 @@ class Radar:
             os.startfile(DATA_DIR)
         except OSError:
             messagebox.showerror('无法打开文件夹',str(DATA_DIR),parent=self.root)
+
+    def mark_respawn(self, spot_id: int, ttl: int | None = None) -> float:
+        spot = self.plan.spots.get(spot_id)
+        category = spot.category if spot else ''
+        due = self.respawns.mark(spot_id, category, ttl=ttl)
+        self.plan.route.clear()
+        self.last_drawn = None
+        return due
+
+    def reset_respawn(self, spot_id: int) -> bool:
+        changed = self.respawns.reset(spot_id)
+        if changed:
+            self.plan.route.clear()
+            self.last_drawn = None
+        return changed
+
+    def load_quests(self) -> None:
+        self.done = json.loads(SAVE.read_text('utf8')) if SAVE.exists() else []
+        self.extra = set(json.loads(self.extra_path.read_text('utf8'))) if self.extra_path.exists() else set()
+        # 旧版把部分任务和收集项存在网站独有点位中。读取时合并，第一次变更时再保存。
+        legacy = self.extra & BY_ID.keys()
+        self.done.extend(BY_ID[k] for k in sorted(legacy) if BY_ID[k] not in self.done)
+        self.extra -= legacy
+        self.legacy_quests = bool(legacy)
+        self.book = QuestPanel(self,SAVE)
+
+    def reload_profile_state(self) -> None:
+        self.reset_scan('中断：切换存档')
+        self.load_quests()
+        self.tracker = Tracker(self.plan.spots,self.report)
+        self.__dict__.pop('observer',None)
+        self.play.peek = self.play.quest_shown = None
+        self.reward_until = 0.
+        self.inferred = json.loads(AUTO.read_text('utf8')) if AUTO.exists() else []
+        self.keep = set(json.loads(self.keep_path.read_text('utf8'))) if self.keep_path.exists() else set()
+        self.inferred = [n for n in self.inferred if n not in self.keep and n not in self.done]
+        self.history = json.loads(self.history_path.read_text('utf8')) if self.history_path.exists() else []
+        self.history = [row for row in self.history if row[0] in self.done or row[0] in self.inferred]
+        self.deferred.clear()
+        if self.deferred_path.is_file():
+            saved = set(json.loads(self.deferred_path.read_text('utf8')))
+            self.deferred.update(n for n in saved if n in self.tracker.chests and self.can_defer(n))
+        self.respawns.load()
+        self.plan.route.clear()
+        self.plan.skipped.clear()
+        self.last_drawn = None
+
+    def create_profile(self, name: str, note: str = '') -> str:
+        created = self.profiles.create(name, note)
+        return self.switch_profile(created)
+
+    def switch_profile(self, name: str) -> str:
+        if SAVE.is_file():
+            self.backup_progress(force=True)
+        active = self.profiles.switch(name)
+        self.reload_profile_state()
+        return active
+
+    def export_share_code(self) -> str:
+        route = self.plan.route[:16] if self.plan.route else []
+        return encode_share_code(self.plan.selected, route)
+
+    def import_share_code(self, code: str) -> dict[str, list]:
+        parsed = decode_share_code(code, self.plan.categories)
+        if not parsed['selected']:
+            raise ValueError('分享码中没有当前地图可用的点位分类')
+        self.plan.selected = set(parsed['selected'])
+        self.save_filters()
+        self.plan.route.clear()
+        if parsed['route']:
+            valid_route = [n for n in parsed['route'] if n in self.plan.spots]
+            if valid_route:
+                self.plan.route = valid_route
+        self.last_drawn = None
+        return parsed
+
+    def set_motion_predict(self, enabled: bool) -> None:
+        self.pad.motion_predict = bool(enabled)
+        self.pad.save()
+        if 'locator' in vars(self):
+            self.locator.motion_predict = self.pad.motion_predict
+            if not self.locator.motion_predict:
+                self.locator.stop_motion()
+
+    def check_for_updates(self, opener=None) -> dict[str, object]:
+        return check_update(APP_VERSION, opener=opener)
+
+    def open_web_ui(self, launch_browser: bool = True, auto_exit: bool = False) -> str:
+        from web_panel import WebPanel
+        if self.web_panel is None:
+            self.web_panel = WebPanel(self, auto_exit=auto_exit)
+        url = self.web_panel.start()
+        if launch_browser:
+            self.web_panel.open_window()
+        return url
 
     def save_filters(self) -> None:
         try:
@@ -568,15 +758,17 @@ class Radar:
 
     def manual(self, fix: Fix | None):
         self.check_picture(None)
+        self.stop_location()
         if self.live:
             self.play.stop()
             self.stop_reader()
+            self.tracker = Tracker(self.plan.spots,self.report)
             self.scale = self.manual_scale
             self.frame_rect = None
         self.live = False
         self.last_frame = None
         if 'locator' in vars(self):
-            self.locator.last = self.locator.candidate = None
+            self.locator.reset()
         if self.tick_job is not None:
             self.root.after_cancel(self.tick_job)
             self.tick_job = None
@@ -617,6 +809,7 @@ class Radar:
     def start_live(self):
         self.manual(None)
         self.live = True
+        self.worker = LocationWorker(self.city)
         self.report('启动：图像及文字识别' if HAS_TEMPLATES else '启动：仅文字识别')
         self.ui.return_bar()
         self.ui.expanded = False
@@ -798,7 +991,16 @@ class Radar:
             return
         # 位置在两帧间略有偏移时，两个通道都要排除对方看到的邻箱。
         candidates = tuple(sorted(set(ids).union(obs.candidates)))
+        # 图像帧比文字结果先到，刷新起点前先查两次提示之间有没有经过别的箱子。
+        first,last = sorted((start,obs.pending[1]))
+        if first<last and self.tracker.crossed(candidates,first,last):
+            self.tracker.cancel_chest('未记：图文提示之间经过其他宝箱或锁箱')
+            obs.pending = obs.active = None
+            return
         obs.candidates = candidates
+        if self.tracker.first_part is None and not obs.reward_visible:
+            start = last
+            obs.pending = obs.pending[0],start
         self.tracker.chest = candidates,start
 
     def can_defer(self,n: int) -> bool:
@@ -904,9 +1106,15 @@ class Radar:
         if not review or not focus:
             return inferred
         scene = chest_scene(focus,[self.guide.bounds] if self.guide.bounds else [])
-        if (scene is None or glow_visible(scene) or self.tracker.lock or self.tracker.chest
-                or (self.tracker.watch and self.tracker.watch.started is not None)):
-            self.report('保留：实景不清、疑似光柱或正在交互',*sorted(review))
+        reason = ''
+        if self.tracker.lock or self.tracker.chest or (self.tracker.watch and self.tracker.watch.started is not None):
+            reason = '保留：正在交互或核对奖励'
+        elif scene is None:
+            reason = '保留：未取得无遮挡的实景'
+        elif glow_visible(scene):
+            reason = '保留：实景有疑似光柱'
+        if reason:
+            self.report(reason,*sorted(review))
             for n in review:
                 obs.away.pop(n,None)
                 obs.empty.pop(n,None)
@@ -929,9 +1137,9 @@ class Radar:
         if self.fix:
             ignored = set(self.done)
             local = nearby(self.fix,self.points,set(),False)
-            if stationary and (not local or local[0][0]>6) and not previous:
+            if stationary and (not local or local[0][0]>PROMPT_RADIUS) and not previous:
                 return
-            prompt = capture(True,True) if local and local[0][0]<=6 else None
+            prompt = capture(True,True) if local and local[0][0]<=PROMPT_RADIUS else None
             if stationary:
                 self.observer.seen_boxes.clear()
                 inferred = self.inferred.copy()
@@ -962,7 +1170,8 @@ class Radar:
         # 即使已经走远或小地图被动画遮挡，也要继续检查刚刚交互的箱子。
         if not self.observer.awaiting_reward():
             if self.observer.pending:
-                self.report('未记：图像奖励等待超时',*self.observer.candidates)
+                reason = '未记：图像数字复核超时' if self.observer.retry_until else '未记：图像奖励等待超时'
+                self.report(reason,*self.observer.candidates)
                 self.observer.pending = None
             return
         if self.tracker.lock:
@@ -970,10 +1179,13 @@ class Radar:
             self.observer.pending = self.observer.active = None
             return
         self.sync_candidates()
+        if not self.observer.pending:
+            return
         if prompt_visible:
             self.tracker.note_candidates(self.observer.candidates,self.observer.pending[1])
         strip = capture(reward=True,wide=True)
         if strip is None:
+            self.report('等待：未取得奖励栏图像',*self.observer.candidates)
             return
         num = self.observer.read_reward(strip, prompt_visible)
         if num is None and self.observer.pending is None:
@@ -994,6 +1206,7 @@ class Radar:
 
     def on_destroy(self,event):
         if event.widget==self.root:
+            self.stop_location()
             if self.slide_job is not None:
                 self.root.after_cancel(self.slide_job)
                 self.slide_job = None
@@ -1001,12 +1214,15 @@ class Radar:
             self.play.keys.close()
             self.guide.close()
             self.stop_reader()
+            if self.web_panel is not None:
+                self.web_panel.stop()
+                self.web_panel = None
 
     def switch_ocr(self):
         self.pad.ocr = 'Windows' if self.pad.ocr=='ONNX' else 'ONNX'
         self.pad.save()
         if self.reader:
-            self.reset_scan('中断：切换文字识别')
+            self.reset_scan('中断：切换文字识别',keep_recent=True)
             self.stop_reader()
         self.last_drawn = None
         self.render()
@@ -1016,17 +1232,43 @@ class Radar:
         if self.reader:
             self.reader.close()
             self.reader = None
-        self.tracker = Tracker(self.plan.spots,self.report)
         self.next_scan = 0.
 
-    def reset_scan(self, reason='中断：切换窗口或识别状态'):
+    def stop_location(self) -> None:
         self.scan_session += 1
+        self.location_context = self.last_location = None
+        self.next_frame = 0.
+        if self.worker:
+            self.worker.clear(close=True)
+            self.worker = None
+
+    def keep_open_lock(self,focus: int | None) -> bool:
+        if not focus or self.scan_window!=focus or self.under or not self.tracker.lock_valid(time.monotonic(),self.done):
+            return False
+        try:
+            return gui.GetForegroundWindow()==focus and game_window(focus,gui) and not gui.IsIconic(focus)
+        except gui.error:
+            return False
+
+    def reset_scan(self, reason='中断：切换窗口或识别状态', *, keep_recent: bool = False,
+                   interrupted_window: int | None = None):
+        keep_lock = self.keep_open_lock(interrupted_window)
+        self.scan_session += 1
+        self.location_context = self.last_location = self.last_frame = None
+        self.next_frame = 0.
+        if self.worker:
+            self.worker.clear()
         self.deferred_head = None
+        self.fast_target = None
         if self.reader and hasattr(self.reader, 'clear_cache'):
             self.reader.clear_cache()
-        self.tracker.cancel_chest(reason)
-        self.tracker.cancel_lock(reason)
-        self.tracker.reset()
+        self.tracker.cancel_chest(reason,keep_recent=keep_recent)
+        if keep_lock:
+            self.report('等待：前台定位暂时中断，保留开锁交互',self.tracker.lock[0])
+        else:
+            self.scan_window = None
+            self.tracker.cancel_lock(reason)
+        self.tracker.reset(keep_recent=keep_recent,keep_lock=keep_lock)
         if 'observer' in vars(self):
             if self.observer.pending:
                 self.report(reason,*self.observer.candidates)
@@ -1039,18 +1281,26 @@ class Radar:
             self.observer.away.clear()
 
     def read_tasks(self,focus):
-        self.reader_until = time.monotonic()+15
+        if self.scan_window and self.scan_window!=focus:
+            self.reset_scan('中断：切换游戏窗口')
+        self.scan_window = focus
+        self.reader_until = time.monotonic()+120
         if not self.reader:
             self.reader = Reader(self.pad.ocr)
         reader = self.reader
         now = time.monotonic()
         if not reader.results.empty():
             regions,(at,window,session,fix,under,tier,effect) = reader.results.get_nowait()
-            if session!=self.scan_session or window!=focus or under!=self.under:
-                self.tracker.reset()
-                self.report('丢弃：识别已重置或楼层、窗口变化')
-            elif gui.GetForegroundWindow()!=window:
+            if gui.GetForegroundWindow()!=focus:
+                self.reset_scan('中断：游戏已切出',keep_recent=True)
                 self.report('丢弃：游戏已切出')
+                return
+            if session!=self.scan_session:
+                # 过期结果属于重置前的那一轮，不能再清空当前等待中的开锁。
+                self.report('丢弃：重置前的文字识别结果')
+            elif window!=focus or under!=self.under:
+                self.tracker.reset(keep_recent=True)
+                self.report('丢弃：识别窗口变化' if window!=focus else '丢弃：识别楼层变化')
             elif now-at>=1.5:
                 n = self.tracker.late_chest(regions,fix,at,now,tier) if self.pad.chests and not under and fix else None
                 if n is not None and n not in self.done:
@@ -1068,24 +1318,48 @@ class Radar:
         if engine and self.last_engine!=engine:
             source = '自动回退至' if engine!=self.pad.ocr else '使用'
             self.report('识别：'+source+('内置离线识别' if engine=='ONNX' else 'Windows 识别'))
+            if hasattr(reader,'parcel_ready'):
+                self.report('识别：已启用包裹单行复核' if reader.parcel_ready else '识别：包裹单行复核不可用')
             self.last_engine = engine
         if reader.failed:
             self.ui.environment_tip('OCR')
-        if reader.busy or reader.failed or now<self.next_scan:
+        if not reader.busy and not reader.failed:
+            self.schedule_scan(focus,now)
+
+    def schedule_scan(self,focus: int,now: float) -> None:
+        street = self.tracker.near_street(self.fix,self.under)
+        wall = self.tracker.near_puzzle('墙壁上的游戏',self.fix,self.under)
+        scene = self.tracker.near_puzzle('重现街景',self.fix,self.under)
+        lock,ids = None,()
+        if self.pad.chests and not self.under:
+            lock = self.tracker.near_lock(self.fix,False)
+            ids = self.tracker.near_chests(self.fix,False) or self.tracker.reward_ids(self.fix)
+        target = next((n for n in (street,wall,scene,lock,*ids) if n is not None and n not in self.done
+                       and n not in self.tracker.suppressed),None)
+        if target is None and street is None:
+            ahead = self.tracker.near_street(self.fix,self.under,approach=True)
+            if ahead is not None and ahead not in self.done and ahead not in self.tracker.suppressed:
+                target = ahead
+        # 刚走进交互范围时不要继续等上一轮的慢速间隔。
+        entered = target is not None and self.fast_target!=target
+        self.fast_target = target
+        if not entered and now<self.next_scan:
             return
+        street_scan = bool(target in (street,wall) and target is not None or self.tracker.wall or self.tracker.street_watch)
+        self.scan_regions(focus,now,street_scan,lock,ids)
+
+    def scan_regions(self,focus: int,now: float,street_scan: bool,lock: int | None,ids: tuple[int,...]) -> None:
         covers = [self.guide.bounds] if self.guide.bounds else []
         if self.play.frame in (None,'完整面板') and self.root.winfo_ismapped():
             x,y = self.root.winfo_rootx(),self.root.winfo_rooty()
             covers.append((x,y,x+self.root.winfo_width(),y+self.root.winfo_height()))
-        scan_buttons = False
+        scan_buttons = street_scan
         if self.pad.chests and not self.under:
-            lock = self.tracker.near_lock(self.fix,False)
-            ids = self.tracker.reward_ids(self.fix)
-            scan_buttons = bool(self.tracker.lock or self.tracker.chest or self.tracker.watch or (lock and lock not in self.done)
+            scan_buttons = street_scan or bool(self.tracker.lock or self.tracker.chest or self.tracker.watch or (lock and lock not in self.done)
                                 or any(n not in self.done for n in ids))
             if scan_buttons and not (self.tracker.lock or self.tracker.chest) and (ids or lock):
                 self.report('扫描：附近有交互目标',*ids,*((lock,) if lock else ()))
-        waiting = (self.tracker.chest or self.tracker.last_event or (self.tracker.lock and self.tracker.parts)
+        waiting = (street_scan or self.fast_target is not None or self.tracker.chest or self.tracker.last_event or (self.tracker.lock and self.tracker.parts)
                    or (self.tracker.watch and (self.tracker.watch.clean<2 or self.tracker.watch.started is not None)))
         self.next_scan = now+(.16 if waiting else .22 if scan_buttons else .30)
         parts = task_regions(covers,True) if scan_buttons else task_regions(covers)
@@ -1100,7 +1374,7 @@ class Radar:
                     tier = strip_tier(parts[2])
                 if tier is not None:
                     effect = opening_effect(chest_scene(focus,covers))
-            reader.submit(parts,(now,focus,self.scan_session,self.fix,self.under,tier,effect))
+            self.reader.submit(parts,(now,focus,self.scan_session,self.fix,self.under,tier,effect))
         elif scan_buttons:
             self.report('丢弃：游戏已切出' if gui.GetForegroundWindow()!=focus else '丢弃：未取得交互区画面')
 
@@ -1136,11 +1410,11 @@ class Radar:
         self.last_drawn = None
 
     def track_chests(self, image: Image.Image, focus: int, stationary: bool = False) -> None:
-        if self.under or not self.pad.chests:
+        if self.under:
             return
         now = time.monotonic()
         self.tracker.record_position(self.fix,now)
-        if not HAS_TEMPLATES:
+        if not self.pad.chests or not HAS_TEMPLATES:
             return
         obs = self.observer
         if obs.pending and self.tracker.crossed(obs.candidates,obs.pending[1],now):
@@ -1150,10 +1424,22 @@ class Radar:
         self.observe(image,stationary,focus if not stationary else 0)
 
     def process_frame(self, image: Image.Image, focus: int) -> None:
-        now = time.monotonic()
-        frame = image.tobytes()
+        frame = LocationFrame(image,(self.scan_session,focus,self.under),time.monotonic(),self.pad.motion_predict)
+        frame.pixels = image.tobytes()
+        previous = self.locator.last
+        if frame.pixels==self.last_frame and (self.fix or self.locator.candidate):
+            self.locator.stop_motion()
+            frame.fix = self.fix
+        else:
+            frame.fix = self.locator.track(image)
+        frame.reviewing = self.locator.candidate is not None
+        self.apply_location(frame,previous)
+
+    def apply_location(self, frame: LocationFrame, previous: Fix | None) -> None:
+        image,focus = frame.image,frame.context[1]
         # 连续相同的小地图不累计开箱证据，角色站着不动时也不把旧画面当作新位置。
-        if frame == self.last_frame and (self.fix or self.locator.candidate):
+        if frame.pixels==self.last_frame and (self.fix or frame.reviewing):
+            now = time.monotonic()
             if self.observer.active and not self.observer.awaiting_reward() and now-self.observer.active[2]>1.6:
                 self.observer.active = None
             if now-self.frame_time >= .4:
@@ -1163,17 +1449,39 @@ class Radar:
             self.track_chests(image,focus,stationary=True)
             self.read_tasks(focus)
             return
-        self.last_frame,self.frame_time = frame,now
-        previous = self.locator.last
-        self.fix = self.locator.track(image)
+        self.fix = frame.fix
         if previous and self.fix and math.hypot(previous.x-self.fix.x,previous.y-self.fix.y)>24:
             self.reset_scan('中断：位置大幅变化')
-        self.status = '复核位置' if self.locator.candidate else '已定位' if self.fix else '未匹配'
+        self.last_frame,self.frame_time = frame.pixels,frame.at
+        self.last_location = self.fix or previous
+        self.status = '复核位置' if frame.reviewing else '已定位' if self.fix else '未匹配'
         if self.under and self.fix:
             self.entry_fix = self.fix
         else:
             self.track_chests(image,focus)
         self.read_tasks(focus)
+
+    def poll_location(self, focus: int, image: Image.Image | None) -> bool:
+        context = self.scan_session,focus,self.under
+        if self.location_context and self.location_context!=context:
+            self.reset_scan()
+            context = self.scan_session,focus,self.under
+        if image is not None:
+            self.location_context = context
+            self.worker.submit(LocationFrame(image,context,time.monotonic(),self.pad.motion_predict))
+        result = self.worker.take()
+        if not result or result.context!=context or gui.GetForegroundWindow()!=focus:
+            return False
+        if result.error:
+            raise result.error
+        # 过期位置不能和此刻的奖励、交互提示拼接。
+        if time.monotonic()-result.at>.4:
+            self.reset_scan('中断：定位结果过期',interrupted_window=focus)
+            self.fix,self.status = None,'未匹配'
+            return False
+        self.apply_location(result,self.last_location)
+        self.check_picture(result.image)
+        return True
 
     def check_picture(self, image: Image.Image | None) -> None:
         problem = capture_problem(image) if image is not None and not self.fix else ''
@@ -1191,34 +1499,51 @@ class Radar:
             return
         image = None
         active = None
+        focus = None
         try:
-            image = capture()
             focus = gui.GetForegroundWindow()
-            if image is not None and game_window(focus,gui):
+            waiting = self.worker and self.location_context==(self.scan_session,focus,self.under) and time.monotonic()<self.next_frame
+            if not waiting:
+                image = capture()
+            if (waiting or image is not None) and focus==gui.GetForegroundWindow() and game_window(focus,gui):
                 active = focus
-                x,y,w,h = hud_bounds(focus,*gui.GetClientRect(focus)[2:])
-                self.dock(*gui.ClientToScreen(focus,(x,y)),w,h)
-                self.process_frame(image,focus)
+                if not waiting:
+                    x,y,w,h = hud_bounds(focus,*gui.GetClientRect(focus)[2:])
+                    self.dock(*gui.ClientToScreen(focus,(x,y)),w,h)
+                    self.next_frame = time.monotonic()+.08
+                if self.worker:
+                    updated = self.poll_location(focus,image)
+                    if not updated and waiting and self.location_context:
+                        self.tick_job = self.root.after(12,self.tick)
+                        return
+                    if not updated and self.status in ('手动地图','等待游戏','已暂停','截取失败'):
+                        self.status = '定位中'
+                else:
+                    self.process_frame(image,focus)
             else:
                 image = None
                 self.status = '已暂停' if self.fix else '等待游戏'
         except Exception as exc:
             self.fix, self.status = None, '截取失败'
             self.problem = str(exc)[:28]
-        self.check_picture(image if active else None)
+        if not self.worker or not active:
+            self.check_picture(image if active else None)
+        self.finish_tick(active,focus)
+
+    def finish_tick(self, active: int | None, focus: int | None = None) -> None:
         self.play.focus(active)
         self.play.expire()
         self.play.update_area(time.monotonic())
-        if active and image is not None and self.status!='截取失败':
+        if active and self.status!='截取失败':
             self.remind_recovery(time.monotonic())
         if self.minimized and not gui.IsIconic(self.play.panel()):
             self.minimized = False
             self.last_drawn = None
-        if image is None or self.status=='截取失败':
+        if not active or self.status=='截取失败':
             self.last_frame = None
-            self.reset_scan()
+            self.reset_scan(keep_recent=True,interrupted_window=focus)
             if 'locator' in vars(self):
-                self.locator.last = self.locator.candidate = None
+                self.locator.reset()
             if self.reader and time.monotonic()>=self.reader_until:
                 self.stop_reader()
         if self.status != '已定位' or self.under:
@@ -1247,7 +1572,8 @@ class Radar:
             self.last_drawn = key
         elif self.play.approach:
             self.update_guide()
-        self.tick_job = self.root.after(80 if self.status=='已定位' else 300, self.tick)
+        delay = 40 if self.guide.job is not None else 12 if self.worker and active and self.status!='截取失败' else 80 if self.status=='已定位' else 300
+        self.tick_job = self.root.after(delay,self.tick)
 
     def reward_active(self):
         return time.monotonic()<self.reward_until
@@ -1298,6 +1624,7 @@ class Radar:
             hidden.update(self.plan.chests)
         if self.filtering:
             hidden.update(self.inferred)
+        hidden.update(self.respawns.hidden_ids())
         self.boxes = self.plan.targets(self.fix,hidden,self.under,self.deferred_head) if self.fix else []
         if self.deferred_head is not None:
             if (self.boxes and self.boxes[0][1]!=self.deferred_head and self.deferred_head in self.deferred
@@ -1313,6 +1640,8 @@ class Radar:
             self.walk = self.roads.directions(self.fix,(target.x,target.y))
         self.update_guide()
         if self.play.draw():
+            return
+        if self.web_panel is not None and getattr(self.web_panel, 'auto_exit', False) and not self.root.winfo_viewable():
             return
         self.resize()
         if self.ui.draw_page():
@@ -1392,9 +1721,9 @@ class Radar:
                 d,x,y = self.next_turn()
                 mode = '沿街'
             text = f'{self.plan.spots[n].name[:8]}   {mode}{distance(d)}'
-            diff = relative(self.atlas.reference,n)
-            if diff and diff!='大致同高':
-                text += '  比参照点'+diff
+            diff = compact_elevation(relative(self.atlas.reference,n))
+            if diff:
+                text += ' ' + diff
         if (self.play.area_note and area and self.play.mode=='精简' and not peek
                 and not self.password and not self.atlas.entry and self.boxes and self.boxes[0][0]>16):
             text = self.play.area_note
@@ -1594,9 +1923,12 @@ if __name__ == '__main__':
     root = tk.Tk()
     root.withdraw()
     try:
-        app = Radar(root)
+        app = Radar(root,auto_exit='--classic' not in sys.argv)
         wait_for_desktop()
-        show_desktop(root)
+        if '--classic' in sys.argv:
+            show_desktop(root)
+        else:
+            root.after(40, lambda: app.open_web_ui(launch_browser=True, auto_exit=True))
         root.mainloop()
         if app.restart:
             if FROZEN:

@@ -25,14 +25,17 @@ def check(folder: Path):
     if (source/'objectives.json').exists():
         shutil.copyfile(source/'objectives.json',BASE/'objectives.json')
     with patch('task_reader.threading.Thread.start'),patch('task_reader.subprocess.Popen') as proc:
-        proc.return_value.__enter__.return_value.stdout.readline.return_value = b'READY'
+        pipe = proc.return_value.__enter__.return_value
+        pipe.stdout.readline.side_effect = [b'READY',b'[{"y":16,"text":"test"}]']
         reader = Reader('Windows')
         reader.jobs.put(None)
         reader.run()
         command = proc.call_args.args[0]
         script = Path(command[command.index('-File')+1])
         assert script==ROOT/'read_tasks.ps1' and script.is_file()
-        assert not reader.failed
+        assert not reader.failed and reader.engine=='Windows'
+        assert pipe.stdin.write.call_count==1 and pipe.stdout.readline.call_count==2
+        assert reader.results.empty() and not reader.cache.slots and reader.stats['frames']==0
     g = runpy.run_path(str(ROOT/'radar.pyw'))
     assert g['SAVE']==user/'progress.json'
     root = g['tk'].Tk()

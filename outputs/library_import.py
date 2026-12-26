@@ -19,7 +19,7 @@ PUZZLES = ('explore_wallgame', '', 'explore_grid', 'code', '', 'explore_scene',
 GROUPS = {
     '节庆箱': 'chest_sky', '保险箱': 'chest_safe', '解谜': ' '.join(PUZZLES),
     '包裹': 'explore_LostPackage', '邮筒': 'MailBox',
-    '藏品': 'gather_paper gather_painting gather_phonograph gather_notice',
+    '藏品': 'gather_paper gather_painting gather_phonograph gather_notice catalog_book catalog_story collect_special',
     '槲寄生': 'gather_mistletoe', '小罐螺': 'gather_snail', '白砂': 'gather_whitesand',
     '电激核心': 'gather_electrocore', '强敌': 'explore_boss',
     '清剿': 'explore_danger explore_rescue explore_erosion', '委托': 'explore_cell explore_cat',
@@ -28,6 +28,48 @@ GROUPS = {
 }
 FILES = ('city.png', 'streets_tiles.zip', 'chests.json', 'districts.json',
          'explore.json', 'quests.json', 'gucia.json', 'atlas', 'puzzles')
+CATALOG_ITEMS = ('catalog_book', 'catalog_story', 'collect_special')
+TABLE_HEADER = re.compile(
+    r'^\(\(tables\)\s*=>\s*\{\s*'
+    r'const\s+points\s*=\s*\[\];\s*'
+    r'for\s*\(const\s*\[fields,\s*columns,\s*records\]\s*of\s*tables\)\s*\{\s*'
+    r'for\s*\(const\s+row\s+of\s+records\)\s*\{\s*'
+    r'const\s+point\s*=\s*\{\};\s*'
+    r'for\s*\(let\s+i\s*=\s*0;\s*i\s*<\s*fields\.length;\s*i\+\+\)\s*'
+    r'point\[fields\[i\]\]\s*=\s*row\[columns\[i\]\];\s*'
+    r'points\[row\[0\]\]\s*=\s*point;\s*'
+    r'\}\s*\}\s*return\s+points;\s*\}\)\('
+)
+
+
+def decode_tables(value: str) -> list[dict]:
+    match = TABLE_HEADER.match(value)
+    if not match:
+        raise ValueError('data.js 格式不兼容，请使用作者发布的完整地图包。')
+    rest = value[match.end():].lstrip()
+    tables, end = json.JSONDecoder().raw_decode(rest)
+    if not rest[end:].lstrip().startswith(')') or not isinstance(tables, list):
+        raise ValueError('data.js 表格格式无效，请使用作者发布的完整地图包。')
+    points: dict[int, dict] = {}
+    for table in tables:
+        if not isinstance(table, list) or len(table) != 3:
+            raise ValueError('data.js 表格结构异常。')
+        fields, columns, records = table
+        if (not isinstance(fields, list) or not isinstance(columns, list)
+                or not isinstance(records, list) or len(fields) != len(columns)
+                or any(not isinstance(f, str) for f in fields)
+                or any(type(c) is not int or c < 0 for c in columns)):
+            raise ValueError('data.js 表头定义无效。')
+        for row in records:
+            if not isinstance(row, list) or not row or type(row[0]) is not int:
+                raise ValueError('data.js 点位索引无效。')
+            idx = row[0]
+            if idx < 0 or idx >= 10000 or idx in points or any(c >= len(row) for c in columns):
+                raise ValueError('data.js 点位数据越界或重复。')
+            points[idx] = {fields[i]: row[columns[i]] for i in range(len(fields))}
+    if not points or len(points) != max(points) + 1:
+        raise ValueError('data.js 点位表不完整。')
+    return [points[i] for i in range(len(points))]
 
 
 def ready(path: Path) -> bool:
@@ -77,7 +119,10 @@ class Pack:
         _, sep, value = text.partition(key + ' =')
         if not sep:
             raise ValueError(f'{name}.js 格式不兼容，请使用作者发布的完整地图包。')
-        return json.JSONDecoder().raw_decode(value.lstrip())[0]
+        payload = value.lstrip()
+        if key == 'const markersData' and payload.startswith('((tables)'):
+            return decode_tables(payload)
+        return json.JSONDecoder().raw_decode(payload)[0]
 
     def image(self, name: str, dest: Path, size: tuple | None = None):
         data = self.read(name.removeprefix('./'))
@@ -166,10 +211,25 @@ def save(path: Path, data: dict):
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':'), allow_nan=False), 'utf8')
 
 
+def point_hint(p: dict) -> str:
+    parts = [text for text in ((p.get('rewardNote') or p.get('note') or '').strip(),) if text]
+    cat = p.get('catalog')
+    if isinstance(cat, dict):
+        for label, field in (('', 'hint'), ('前置：', 'gate'), ('地点：', 'place'), ('人物：', 'speakers')):
+            val = str(cat.get(field) or '').strip()
+            if val and val not in parts:
+                parts.append(label + val)
+    return '；'.join(parts)
+
+
 def add_spot(p: dict, row: list, layers: dict, codes: dict) -> int:
     key, item = p['id'], p['itemId']
     number = int(key, 36)
     name = p['name'].rsplit('-', 1)[0]
+    if item in CATALOG_ITEMS:
+        title = (p.get('title') or '').strip()
+        if title and title not in name:
+            name = f'{name}·{title}'
     if item == 'chest_safe':
         match = re.search(r'密码是?[:：\s]*([0-9]{4})(?!\d)', p.get('note', ''))
         if match:
@@ -216,9 +276,11 @@ def build_points(pack: Pack, out: Path, report: REPORT) -> str:
         area = areas.index((p.get('region') or p['name'].rsplit('-', 1)[-1]).split('·')[0])
         if item == 'explore_rumor' or p['categoryId'] in ('errand', 'anecdote'):
             quests[key] = mission(p, area, lang)
+            if p.get('image'):
+                pack.image(p['image'], out / 'puzzles' / (key + '.webp'))
             continue
         x, y = xy(p['pos'])
-        record = dict(id=key, hint=p.get('rewardNote') or p.get('note') or '')
+        record = dict(id=key, hint=point_hint(p))
         if key in heights:
             record['z'] = heights[key]
         if indoor := p.get('indoor'):

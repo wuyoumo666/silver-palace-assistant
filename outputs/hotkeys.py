@@ -1,5 +1,7 @@
 """只响应当前游戏或助手的快捷操作。只在用户改键时接收新的键位。"""
 import ctypes as ct
+from ctypes import wintypes as wt
+from collections import deque
 import struct
 import time
 import win32api
@@ -10,21 +12,36 @@ from gamepad import KEYS, MOUSE, MODS, HOLD
 # RAWINPUTHEADER 后是 RAWMOUSE，按钮变化标志在对齐后的第二个 DWORD。
 HEADER = struct.calcsize('@IIPP')
 MOUSE_DOWN = {4:0x10, 5:0x40, 6:0x100}
+INSTANT = ('map','detail','skip','view')
+
+class RawDevice(ct.Structure):
+    _fields_ = [('page',wt.USHORT),('usage',wt.USHORT),('flags',wt.DWORD),('target',wt.HWND)]
 
 
-def watch_buttons(hwnd:int) -> bool:
-    # 仅接收鼠标消息副本，不拦截游戏输入。传入 0 时解除注册。
-    device = struct.pack('@HHIP',1,2,0x100 if hwnd else 1,hwnd)
-    return bool(ct.windll.user32.RegisterRawInputDevices(device,1,len(device)))
+user32 = ct.windll.user32
+user32.RegisterRawInputDevices.argtypes = (ct.POINTER(RawDevice),wt.UINT,wt.UINT)
+user32.RegisterRawInputDevices.restype = wt.BOOL
+user32.GetRawInputData.argtypes = (wt.HANDLE,wt.UINT,wt.LPVOID,ct.POINTER(wt.UINT),wt.UINT)
+user32.GetRawInputData.restype = wt.UINT
 
 
-def button_flags(handle:int) -> int:
+def watch_buttons(hwnd:int, usages:tuple[int,...]=(2,)) -> bool:
+    # 鼠标 2、键盘 6 只接收副本。RIDEV_INPUTSINK 不拦截游戏输入。
+    devices = (RawDevice*len(usages))(*(RawDevice(1,u,0x100 if hwnd else 1,hwnd) for u in usages))
+    return bool(user32.RegisterRawInputDevices(devices,len(usages),ct.sizeof(RawDevice)))
+
+
+def raw_event(handle:int) -> tuple[int,int]:
     data = ct.create_string_buffer(HEADER+24)
     size = ct.c_uint(len(data))
-    count = ct.windll.user32.GetRawInputData(ct.c_void_p(handle),0x10000003,data,ct.byref(size),HEADER)
-    if count!=len(data) or struct.unpack_from('I',data)[0]!=0:
-        return 0
-    return struct.unpack_from('H',data,HEADER+4)[0]
+    count = user32.GetRawInputData(handle,0x10000003,data,ct.byref(size),HEADER)
+    kind = struct.unpack_from('I',data)[0]
+    if kind==0 and count==HEADER+24:
+        return 0,struct.unpack_from('H',data,HEADER+4)[0]
+    if kind==1 and HEADER+16<=count<=len(data):
+        flags,vk = struct.unpack_from('H2xH',data,HEADER+2)
+        return vk,flags
+    return 0,0
 
 
 def down(vk:int) -> bool:
@@ -40,10 +57,15 @@ class Hotkeys:
         self.r = r
         self.window = self.registered = self.requested = 0
         self.mouse_code = self.mouse_owner = 0
+        self.mouse_extra: tuple[int, ...] = ()
+        self.keyboard_extra: tuple[int, ...] = ()
+        self.raw_held: set[int] = set()
         self.raw = False
         self.mouse_held = True
         self.pulse = None
+        self.action_pulses: deque[tuple[int,float,int]] = deque()
         self.last_mouse = -1.
+        self.last_action_by_vk: dict[int, float] = {}
         self.reset()
         self.held = set()
         r.root.bind('<KeyPress>',self.press)
@@ -52,9 +74,16 @@ class Hotkeys:
 
     def reset(self):
         self.pulse = None
+        self.action_pulses.clear()
         self.triggered = False
         self.pending = None
         self.ready = False
+        play = getattr(self.r, 'play', None)
+        if play is not None and isinstance(getattr(play, 'key_hint', None), str) and play.key_hint:
+            play.key_hint = ''
+            if isinstance(getattr(play, 'hint', None), str) and play.hint:
+                play.hint = ''
+                self.r.update_guide()
 
     def ensure_window(self):
         if self.window:
@@ -66,28 +95,58 @@ class Hotkeys:
         self.atom = gui.RegisterClass(cls)
         self.window = gui.CreateWindow(self.atom,'',0,0,0,0,0,-3,0,cls.hInstance,None)
 
-    def watch_menu(self,code:int=0,owner:int=0):
-        if (code,owner)==(self.mouse_code,self.mouse_owner):
+    def watch_menu(self,code:int=0,owner:int=0,extra:tuple[int,...]=(),keyboard:tuple[int,...]=()):
+        if (code,owner,extra,keyboard)==(self.mouse_code,self.mouse_owner,self.mouse_extra,self.keyboard_extra):
             return
-        self.mouse_code,self.mouse_owner = code,owner
+        old = self.usages()
+        self.mouse_code,self.mouse_owner,self.mouse_extra = code,owner,extra
+        self.keyboard_extra = keyboard
         self.pulse = None
+        self.action_pulses.clear()
+        self.raw_held = {vk for vk in keyboard if down(vk)}
         self.mouse_held = True
-        if code and not self.raw:
-            self.ensure_window()
-            self.raw = watch_buttons(self.window)
-            if not self.raw:
-                self.r.report('鼠标菜单：使用按住检测')
-        elif not code and self.raw:
-            watch_buttons(0)
+        usages = self.usages()
+        if self.raw and old!=usages:
+            watch_buttons(0,old)
             self.raw = False
+        if usages and not self.raw:
+            self.ensure_window()
+            self.raw = watch_buttons(self.window,usages)
+            if not self.raw:
+                self.r.report('键鼠：使用按住检测')
+
+    def usages(self) -> tuple[int,...]:
+        return ((2,) if self.mouse_code or self.mouse_extra else ()) + ((6,) if self.keyboard_extra else ())
 
     def mouse_input(self,hwnd,msg,wp,lp):
-        # 界面忙于定位时短按可能已松开。只暂存菜单按钮，不在窗口回调中切换焦点。
-        mask = MOUSE_DOWN.get(self.mouse_code&255,0)
-        if mask and button_flags(lp)&mask and gui.GetForegroundWindow()==self.mouse_owner:
-            age = (win32api.GetTickCount()-ct.windll.user32.GetMessageTime()) & 0xffffffff
-            if age<=500:
-                self.pulse = time.monotonic()-age/1000,modifiers()
+        # 只保存当前游戏已绑定的瞬时键，不在窗口回调中执行动作。
+        if not self.mouse_owner or gui.GetForegroundWindow()!=self.mouse_owner:
+            return gui.DefWindowProc(hwnd,msg,wp,lp)
+        vk,flags = raw_event(lp)
+        if vk:
+            if flags&1:
+                self.raw_held.discard(vk)
+                return gui.DefWindowProc(hwnd,msg,wp,lp)
+            if vk not in self.keyboard_extra or vk in self.raw_held:
+                return gui.DefWindowProc(hwnd,msg,wp,lp)
+            self.raw_held.add(vk)
+        elif not flags:
+            return gui.DefWindowProc(hwnd,msg,wp,lp)
+        age = (win32api.GetTickCount()-user32.GetMessageTime()) & 0xffffffff
+        if age<=500:
+            now = time.monotonic()
+            at = now-age/1000
+            mods = modifiers()
+            while self.action_pulses and now-self.action_pulses[0][1]>.5:
+                self.action_pulses.popleft()
+            if vk:
+                self.action_pulses.append((vk,at,mods))
+            else:
+                if flags & MOUSE_DOWN.get(self.mouse_code&255,0):
+                    self.pulse = at,mods
+                for key in self.mouse_extra:
+                    if flags & MOUSE_DOWN.get(key,0):
+                        self.action_pulses.append((key,at,mods))
         return gui.DefWindowProc(hwnd,msg,wp,lp)
 
     def mouse_menu(self,code:int) -> bool:
@@ -103,7 +162,7 @@ class Hotkeys:
         now = time.monotonic()
         at,mods = pulse if pulse else (now,modifiers())
         # 只去重延迟送达的同一次鼠标消息。已松开再按下时，不能吞掉回游戏的操作。
-        if pulse and (now-at>.5 or at-self.last_mouse<.025):
+        if pulse and (now - at > .5 or at - self.last_mouse < .025):
             return False
         # 冲刺时允许单独绑定的侧键，明确绑定了 Shift 组合的操作优先。
         if mods!=code&0xff00:
@@ -175,6 +234,26 @@ class Hotkeys:
             r.ui.navigate(move)
             return 'break'
 
+    def instant(self) -> bool:
+        play = self.r.play
+        now = time.monotonic()
+        while self.action_pulses:
+            vk,at,mods = self.action_pulses.popleft()
+            if now-at>.5 or at-self.last_action_by_vk.get(vk,-1.)<.22:
+                continue
+            table = self.r.pad.bindings['鼠标' if vk in MOUSE else '键盘']
+            code = vk|mods
+            if mods==0x400 and code not in table.values():
+                code = vk
+            hits = [a for a in INSTANT if table[a]==code]
+            if len(hits)==1 and play.hwnd and gui.GetForegroundWindow()==play.hwnd:
+                self.last_action_by_vk[vk] = at
+                self.ready = False
+                self.pending = None
+                play.execute(hits[0],*play.targets(),now,'键鼠')
+                return True
+        return False
+
     def poll(self,in_game:bool,in_menu:bool):
         r,pad = self.r,self.r.pad
         if pad.listening and pad.listening[0]=='鼠标' and in_menu:
@@ -188,10 +267,14 @@ class Hotkeys:
             return
         active = pad.desktop and not (pad.listening or pad.edit) and (in_game or in_menu and r.play.target)
         kb = pad.bindings['键盘']
+        ms = pad.bindings['鼠标']
         self.register(kb['menu'] if active else 0)
-        mouse = pad.bindings['鼠标']['menu'] if active else 0
-        owner = (r.play.hwnd if in_game else r.play.panel()) if mouse else 0
-        self.watch_menu(mouse,owner)
+        mouse = ms['menu'] if active else 0
+        def extra(table):
+            return tuple(sorted({table[a]&255 for a in INSTANT if table[a]})) if active and in_game else ()
+        buttons,keyboard = extra(ms),extra(kb)
+        owner = (r.play.hwnd if in_game else r.play.panel()) if (mouse or buttons or keyboard) else 0
+        self.watch_menu(mouse,owner,buttons,keyboard)
         if not active:
             self.reset()
             return
@@ -201,6 +284,8 @@ class Hotkeys:
             if via_mouse:
                 r.report('鼠标菜单：请求展开' if in_game else '鼠标菜单：请求回游戏')
             r.play.toggle()
+            return
+        if in_game and self.action_pulses and self.instant():
             return
         candidates = [(code,a) for table in pad.bindings.values() for a,code in table.items()
                       if code and (in_game or a=='menu') and code not in (self.registered,mouse)]
@@ -215,6 +300,9 @@ class Hotkeys:
             return
         mods = modifiers()
         matches = [a for code,a in held if code&0xff00==mods]
+        if not matches and mods==0x400:
+            matches = [a for code,a in held if code<=255 and (a in INSTANT or code in MOUSE)
+                       and (0x400|code) not in (ms if code in MOUSE else kb).values()]
         if len(matches)!=1:
             self.ready = False
             return
@@ -230,13 +318,31 @@ class Hotkeys:
             if not self.pending:
                 self.pending = (action,value,now)
                 if action=='recover':
-                    r.play.notify(r.play.recover_hint(value))
+                    hint_text = r.play.recover_hint(value)
+                    r.play.key_hint = hint_text if value is not None else ''
+                    r.play.notify(hint_text)
+                    r.update_guide()
+                elif isinstance(getattr(getattr(r, 'plan', None), 'spots', None), dict) and value in r.plan.spots:
+                    verb = '标记' if action=='mark' else '撤销'
+                    r.play.key_hint = f'继续按住{verb} · {r.plan.spots[value].name[:8]}'
+                    r.play.hint = r.play.key_hint
                     r.update_guide()
             if (action,value)!=self.pending[:2] or value is None:
                 self.ready = False
+                if isinstance(getattr(r.play, 'key_hint', None), str) and r.play.key_hint:
+                    r.play.key_hint = r.play.hint = ''
+                    r.update_guide()
                 return
             if now-self.pending[2]<HOLD:
                 return
+            if isinstance(getattr(r.play, 'key_hint', None), str):
+                r.play.key_hint = r.play.hint = ''
         self.ready = False
+        if action in INSTANT:
+            for code,act in held:
+                if act==action:
+                    if now-self.last_action_by_vk.get(code&255,-1.)<.22:
+                        return
+                    self.last_action_by_vk[code&255] = now
         if r.play.hwnd and gui.GetForegroundWindow()==r.play.hwnd:
             r.play.execute(action,first,last,now,'键鼠')

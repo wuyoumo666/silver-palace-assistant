@@ -110,6 +110,28 @@ def download(folder):
             with patch.object(ui,'start') as start:
                 ui.quick.invoke()
                 start.assert_called_once_with(good)
+            # 兼容 v1.0.3 Releases 离线包命名与表格压缩 data.js
+            v103 = folder/'Gucia-Library-v1.0.3-Web.zip'
+            with ZipFile(v103,'w') as archive:
+                for name in ('assets/map.webp','assets/sample.webp','i18n-data.js','surface-routes.js'):
+                    archive.writestr('Gucia-Library-Web/'+name,b'x')
+                archive.writestr(
+                    'Gucia-Library-Web/data.js',
+                    'const markersData = ((tables) => {\n'
+                    '  const points = [];\n'
+                    '  for (const [fields, columns, records] of tables) {\n'
+                    '    for (const row of records) {\n'
+                    '      const point = {};\n'
+                    '      for (let i = 0; i < fields.length; i++) point[fields[i]] = row[columns[i]];\n'
+                    '      points[row[0]] = point;\n'
+                    '    }\n'
+                    '  }\n'
+                    '  return points;\n'
+                    '})([[["image"],[1],[[0,"./assets/sample.webp"]]]]);',
+                )
+                archive.writestr('Gucia-Library-Web/indoor-data.js','window.INDOOR = {"scenes":[{"floors":[],"entries":[]}]}')
+            os.utime(v103,(time.time()+10,time.time()+10))
+            assert recent_map(folder)==v103
     finally:
         root.destroy()
     print('PASS valid recent ZIP only, no automatic import, shortcut hint and one-click selection')

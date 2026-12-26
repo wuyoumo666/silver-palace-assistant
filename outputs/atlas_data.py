@@ -21,7 +21,7 @@ for key,notes in SUPPLEMENT.get('notes',{}).items():
 FLOORS = DATA['floors']
 ENTRIES = DATA['entries']
 EXTRA = frozenset(DATA['extra']) - BY_ID.keys()
-ALIASES = {'RR0103':'RR0102', 'NT1201':'PP1202', 'NT1202':'PP1203'}
+ALIASES = {'RR0103':'RR0102', 'EG0901':'EG0902', 'NT1201':'PP1202', 'NT1202':'PP1203'}
 
 
 def picture_path(key: str) -> Path:
@@ -79,7 +79,8 @@ def load_progress(path: Path) -> tuple[list[int],set[str],int]:
             continue
         if type(value) is not bool or not re.fullmatch(r'[A-Z]+[0-9]{4}',key):
             raise ValueError('无效的点位或收集状态，未导入。')
-        key = ALIASES.get(key,key)
+        if key not in BY_ID and key not in EXTRA:
+            key = ALIASES.get(key,key)
         num = BY_ID.get(key)
         if key in EXTRA:
             matched += 1

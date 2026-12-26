@@ -93,8 +93,17 @@ def replay(r,g):
                            ClientToScreen=lambda *_: (0,0))
     def tick(frame):
         r.root.after_cancel(r.tick_job)
+        r.next_frame = 0.
+        pixels = frame.tobytes() if frame is not None else None
         g['capture'].return_value=frame
         r.tick()
+        if pixels is not None and getattr(r,'worker',None):
+            deadline = time.monotonic()+3.
+            while r.last_frame!=pixels and time.monotonic()<deadline:
+                time.sleep(.005)
+                if r.tick_job is not None:
+                    r.root.after_cancel(r.tick_job)
+                r.tick()
     r.pad.keys={key:0 for key in r.pad.keys}
     r.pad.keys['map']=BUTTONS['LB']|BUTTONS['RB']
     with patch.dict(g,capture=Mock(return_value=None),gui=screen), \

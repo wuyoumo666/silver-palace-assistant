@@ -94,10 +94,22 @@ class OfflineOCR:
             return ''
         return ''.join(self.chars[n] for n in ids[keep]).strip()
 
-    def recognize(self, parts: list[Image.Image], skip: set[int] | None = None) -> list[list[str]]:
+    @staticmethod
+    def prepare(part: Image.Image) -> Image.Image | None:
         from task_reader import enhance
+        low,high = part.getextrema()
+        if low==high:
+            return None
+        region = enhance(part)
+        # 增强后是白底暗字，保留细灰笔画。大区的门槛也不超过一个小字。
+        ink = sum(region.histogram()[:245])
+        if ink < min(24,max(8,region.width*region.height*.0001)):
+            return None
+        return region
+
+    def recognize(self, parts: list[Image.Image], skip: set[int] | None = None) -> list[list[str]]:
         skipped = skip or ()
-        regions = [None if (i in skipped or len(set(p.getextrema()))==1) else enhance(p) for i,p in enumerate(parts)]
+        regions = [None if i in skipped else self.prepare(p) for i,p in enumerate(parts)]
         result = [[] for _ in parts]
         if not any(regions):
             return result

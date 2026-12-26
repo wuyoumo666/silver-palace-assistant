@@ -16,7 +16,7 @@ from ui_font import FAMILY
 from gamepad import START_HINT
 from theme import BG, TEXT, GOLD, DIM, TILE, INK, WARN_FG, GOLD_BG
 
-ZIP_PATH = '/archive/refs/heads/main.zip'
+ZIP_PATH = '/releases/latest'
 
 
 def downloads_dir() -> Path:
@@ -36,7 +36,7 @@ def downloads_dir() -> Path:
 def recent_map(folder: Path) -> Path | None:
     cutoff = time.time()-7*86400
     choices = []
-    for path in folder.glob('gucia-library-map*.zip'):
+    for path in folder.glob('gucia-library*.zip'):
         try:
             st = path.stat()
             if st.st_mtime>=cutoff and 0<st.st_size<=512*MB and path.is_file() and not path.is_symlink():
@@ -81,12 +81,13 @@ class Setup:
         root.bind('<Escape>', lambda _: self.close())
         title = '更新地图包' if self.updating else '导入地图'
         self.label('白银之城 · '+title, TEXT, 18, True).pack_configure(pady=(0, 10))
-        self.label('Gucia Library  ·  五号 / Hyperlayer', GOLD, 12, True)
-        self.label('免费全收集地图，支持实景对照、萤火虫引路和分区查漏。', TEXT, 10)
-        self.online = self.button('1    直接下载 Gucia Library 地图 ZIP  ↗',
+        self.label('独立第三方开源工具  ·  与 Gucia Library 无合作、授权或推荐关系', GOLD, 10, True)
+        self.label('本工具仅作本机文件读取，不含地图与实景图；使用外部地图包请自行遵守原作者许可。', DIM, 9)
+        self.online = self.button('1    前往 Gucia Library 发布页（去原页下载） ↗',
                                   lambda: self.open_author(ZIP_PATH), True)
-        self.online.pack(fill='x', pady=(16, 5))
-        self.label('浏览器会从作者的 GitHub 下载。有地图包可直接进行第 2 步。', DIM, 10)
+        self.online.pack(fill='x', pady=(14, 6))
+        self.label('打开网页后点「离线玩家包 / Offline ZIP」，或拉到底部 Assets 下载 Gucia-Library-v*-Web.zip', TEXT, 9, True)
+        self.label('提示：只下 Web.zip（不要选 .apk 或 .sha256）。已有地图包可直接进行第 2 步。', DIM, 9)
         self.drop = self.button('2    把地图 ZIP 拖到这里  ·  推荐\n无需解压，松开即导入', self.choose_zip)
         self.drop.configure(font=(FAMILY,12,'bold'),pady=18,fg=GOLD,bg=GOLD_BG,
                             highlightbackground=GOLD,highlightthickness=1)
@@ -195,19 +196,19 @@ class Setup:
         try:
             if webbrowser.open(AUTHOR + section):
                 if section==ZIP_PATH:
-                    self.status.configure(text='下载完成后，把地图 ZIP 拖进窗口。若未开始下载，可从作者主页手动下载。',fg=GOLD)
+                    self.status.configure(text='已打开发布页：点「离线玩家包 / Offline ZIP」或底部 Web.zip 下载；下完切回窗口会自动检测，也可直接拖进来。',fg=GOLD)
                 return
         except (OSError, webbrowser.Error):
             pass
         address = AUTHOR + section
         self.status.configure(text='浏览器未打开，请手动访问 '+address, fg=WARN_FG)
         if section==ZIP_PATH:
-            self.online.configure(text='复制地图下载链接',command=self.copy_download)
+            self.online.configure(text='复制发布页链接',command=self.copy_download)
 
     def copy_download(self):
         self.root.clipboard_clear()
         self.root.clipboard_append(AUTHOR+ZIP_PATH)
-        self.status.configure(text='链接已复制，请粘贴到浏览器地址栏下载。',fg=GOLD)
+        self.status.configure(text='发布页链接已复制，请在浏览器打开后下载 Web.zip。',fg=GOLD)
 
     def choose_zip(self):
         name = filedialog.askopenfilename(parent=self.root, title='选择 Gucia Library 完整地图包',

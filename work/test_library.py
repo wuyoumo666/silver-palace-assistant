@@ -12,7 +12,7 @@ import sys
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / 'outputs'))
-from library_import import install, ready, Pack, AUTHOR
+from library_import import install, ready, Pack, AUTHOR, decode_tables, build_points
 
 
 def rejected(action, errors):
@@ -69,6 +69,89 @@ def local_pack(folder: Path):
     zipped.write_bytes(zipped.read_bytes()[:-20])
     rejected(lambda: install(zipped, folder / 'library-map'), BadZipFile)
     print('PASS local ZIP and folder, file and total size limits, truncated ZIP')
+
+
+def v103_format(folder: Path):
+    from PIL import Image
+    from atlas_data import ALIASES, BY_ID, load_progress
+
+    wrapper = (
+        '((tables) => {\n'
+        '  const points = [];\n'
+        '  for (const [fields, columns, records] of tables) {\n'
+        '    for (const row of records) {\n'
+        '      const point = {};\n'
+        '      for (let i = 0; i < fields.length; i++) point[fields[i]] = row[columns[i]];\n'
+        '      points[row[0]] = point;\n'
+        '    }\n'
+        '  }\n'
+        '  return points;\n'
+        '})('
+    )
+    table_src = folder / 'v103'
+    (table_src / 'assets' / 'floors').mkdir(parents=True)
+    (table_src / 'assets' / 'screenshots').mkdir(parents=True)
+
+    def make_webp(rel: str, size=(16, 16)):
+        p = table_src / rel
+        Image.new('RGB', size, (80, 90, 100)).save(p, 'WEBP')
+
+    make_webp('assets/floors/floor_11601.webp', (64, 64))
+    for name in ('SE1201', 'BC0001', 'BK0701', 'ST0301', 'SC1101', 'ER0401'):
+        make_webp(f'assets/screenshots/{name}.webp')
+
+    regions = [{'name': f'区{i}', 'points': [[0, 0], [100, 0], [100, 100]]} for i in range(12)]
+    rows = [
+        [0, 'BC0001', 'chest', 'chest_white', '基础宝箱-区0', [100, 100], './assets/screenshots/BC0001.webp', None, None, None],
+        [1, 'BK0701', 'collect', 'catalog_book', '典籍馆藏-区0', [120, 120], './assets/screenshots/BK0701.webp', '《报告》', {'hint': '找写生女子'}, None],
+        [2, 'ST0301', 'collect', 'catalog_story', '街谈巷议-区0', [140, 140], './assets/screenshots/ST0301.webp', '天才与怪才', {'gate': '完成前置', 'place': '公园'}, None],
+        [3, 'SC1101', 'collect', 'collect_special', '特殊收藏品-区0', [160, 160], './assets/screenshots/SC1101.webp', '无名勋章', None, None],
+        [4, 'ER0401', 'errand', 'errand_talk', '市民差事-区0', [180, 180], './assets/screenshots/ER0401.webp', '测试差事', None, {'first': 'k1'}],
+    ]
+    fields = ['id', 'categoryId', 'itemId', 'name', 'pos', 'image', 'title', 'catalog', 'errand']
+    cols = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    table_payload = json.dumps([[fields, cols, rows]], ensure_ascii=False)
+    (table_src / 'data.js').write_text(
+        f'const markersData = {wrapper}{table_payload});\n'
+        f'const DEFAULT_REGIONS = {json.dumps(regions, ensure_ascii=False)};\n',
+        'utf8',
+    )
+    (table_src / 'indoor-data.js').write_text(
+        'window.INDOOR = {"scenes":[{"id":"current_indoor_116","name":"区0·下水道","region":"区0",'
+        '"floors":[{"id":"floor_11601","label":"地下一层","img":"./assets/floors/floor_11601.webp","w":64,"h":64,"box":[0,0,64,64]}],'
+        '"entries":[{"id":"SE1201","pos":[100,100],"img":"./assets/screenshots/SE1201.webp"}]}]};',
+        'utf8',
+    )
+    (table_src / 'surface-routes.js').write_text('const SURFACE_ROUTES = {};', 'utf8')
+    (table_src / 'i18n-data.js').write_text('window.I18N = {"zh":{"k1":"第一步"}};', 'utf8')
+
+    out = folder / 'v103-out'
+    (out / 'atlas').mkdir(parents=True)
+    (out / 'puzzles').mkdir(parents=True)
+    build_points(Pack(table_src, None), out, lambda _: None)
+    explore = json.loads((out / 'explore.json').read_text('utf8'))
+    gucia = json.loads((out / 'gucia.json').read_text('utf8'))
+    names = explore['layers']['藏品']['names']
+    assert '典籍馆藏·《报告》' in names and '街谈巷议·天才与怪才' in names and '特殊收藏品·无名勋章' in names
+    hints = {v['id']: v.get('hint', '') for v in gucia['points'].values()}
+    assert '找写生女子' in hints['BK0701'] and '前置：完成前置' in hints['ST0301']
+    assert (out / 'puzzles' / 'ER0401.webp').is_file()
+
+    # 拒绝伪造函数体、越界列与缺口索引
+    rejected(lambda: decode_tables('((tables) => { alert(1); })([])'), ValueError)
+    rejected(lambda: decode_tables(f'{wrapper}[[["id"],[9],[[0,"BC0001"]]]])'), ValueError)
+    rejected(lambda: decode_tables(f'{wrapper}[[["id"],[1],[[2,"BC0001"]]]])'), ValueError)
+
+    # 验证 v1.0.3 合并别名 EG0901 -> EG0902（旧图原样保留，新图下线 EG0901 后自动映射）
+    assert ALIASES.get('EG0901') == 'EG0902'
+    if 'EG0902' in BY_ID:
+        prog = folder / 'eg0901.json'
+        prog.write_text(json.dumps({'__idScheme': 'region-blocks-v1', 'EG0901': True}), 'utf8')
+        v103_ids = {k: v for k, v in BY_ID.items() if k != 'EG0901'}
+        with patch.dict(BY_ID, v103_ids, clear=True):
+            nums, _, ignored = load_progress(prog)
+        assert nums == [BY_ID['EG0902']] and not ignored
+    print('PASS v1.0.3 table markersData, new collectibles, quest image, safety checks and EG0901 alias')
 
 
 def drop_handle(*paths: Path) -> int:
@@ -135,12 +218,14 @@ def setup_links(folder: Path):
             ui = Setup(root, folder / 'library-map',auto_scan=False)
             browse.assert_not_called()
             ui.online.invoke()
-            url = AUTHOR+'/archive/refs/heads/main.zip'
+            url = AUTHOR+'/releases/latest'
             browse.assert_called_once_with(url)
             ui.open_author()
             browse.assert_called_with(AUTHOR)
             submit.assert_not_called()
             assert not ui.running and 'Gucia Library' in ui.online.cget('text')
+            labels = '\n'.join(w.cget('text') for w in root.winfo_children() if isinstance(w, tk.Label))
+            assert '无合作' in labels and 'Web.zip' in labels and 'Offline ZIP' in labels
             browse.return_value = False
             ui.online.invoke()
             assert url in ui.status.cget('text')
@@ -347,6 +432,7 @@ if __name__ == '__main__':
             failures(Path(temp))
             packaged(Path(temp))
             local_pack(Path(temp))
+            v103_format(Path(temp))
             setup_links(Path(temp))
             if len(sys.argv) == 2:
                 complete(Path(temp), Path(sys.argv[1]).resolve())

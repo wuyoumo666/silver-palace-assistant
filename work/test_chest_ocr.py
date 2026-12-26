@@ -44,7 +44,7 @@ def rules(spots):
         t = Tracker(spots)
         assert not t.feed(f,POSE,False,1,set())
         assert not t.feed(paid,POSE,False,2,set())
-    for f,pose,under,at in [(paid,POSE,True,2),(paid,POSE,False,8),(paid,replace(POSE,x=1420),False,2),
+    for f,pose,under,at in [(paid,POSE,True,2),(paid,POSE,False,8.1),(paid,replace(POSE,x=1420),False,2),
                             (frame(loot=LOOT[:1]),POSE,False,2),
                             (frame(loot=['盎司 ×1500','声望 ×30']),POSE,False,2),
                             (frame(loot=['反应釜晶体 ×20','盎司 ×15,000']),POSE,False,2),

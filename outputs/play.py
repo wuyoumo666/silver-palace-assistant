@@ -1,6 +1,6 @@
 """全屏游戏在前台时的快捷操作和临时卡片。"""
 import ctypes
-import os
+from ctypes import wintypes as wt
 import math
 from navigation import METRES
 from explore import CHESTS
@@ -10,8 +10,29 @@ import time
 import win32con as wc
 import win32gui as gui
 from guide import PASS_THROUGH
-from gamepad import BUTTONS
+from gamepad import BUTTONS, HOLD
 from hotkeys import Hotkeys
+
+user32 = ctypes.windll.user32
+user32.GetWindowThreadProcessId.argtypes = (wt.HWND,ctypes.POINTER(wt.DWORD))
+user32.GetWindowThreadProcessId.restype = wt.DWORD
+user32.AllowSetForegroundWindow.argtypes = (wt.DWORD,)
+user32.AllowSetForegroundWindow.restype = wt.BOOL
+user32.AttachThreadInput.argtypes = (wt.DWORD,wt.DWORD,wt.BOOL)
+user32.AttachThreadInput.restype = wt.BOOL
+
+
+def window_owner(hwnd: int) -> tuple[int,int]:
+    pid = wt.DWORD()
+    tid = user32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid)) if hwnd else 0
+    return tid,pid.value
+
+
+def try_window(fn,*args):
+    try:
+        return fn(*args)
+    except (gui.error,OSError):
+        return False
 
 
 class Play:
@@ -20,6 +41,7 @@ class Play:
         self.hwnd = self.job = self.peek = None
         self.mode = r.pad.mode
         self.until = 0.
+        self.peek_total = 0.
         self.approach: tuple[int,float] | None = None
         self.previewed: set[int] = set()
         self.helped: set[int] = set()
@@ -31,6 +53,7 @@ class Play:
         self.quest_shown = None
         self.frame = None
         self.hint = ''
+        self.key_hint = ''
         self.reconnect = 0.
         self.pending_game = None
         self.pending_until = 0.
@@ -38,8 +61,35 @@ class Play:
         self.target = None
         self.switching = False
         self.device = '手柄'
+        self.device_explicit = False
         self.nav_mask = None
+        self._last_hud_pulse = 0.
         self.keys = Hotkeys(r)
+
+    def active_device(self) -> str:
+        if self.device_explicit:
+            return self.device
+        pad = self.r.pad
+        has_km = pad.desktop and any(any(t.values()) for t in pad.bindings.values())
+        if pad.device.port is None and has_km:
+            return '键鼠'
+        return self.device
+
+    def hold_progress(self, now: float | None = None) -> tuple[float, bool]:
+        t = time.monotonic() if now is None else now
+        pad = self.r.pad
+        if pad.action in ('mark', 'undo', 'recover') and pad.started > 0:
+            return max(0.0, min(1.0, (t - pad.started) / HOLD)), pad.action == 'mark'
+        pending = self.keys.pending
+        if pending and pending[0] in ('mark', 'undo', 'recover') and pending[1] is not None:
+            return max(0.0, min(1.0, (t - pending[2]) / HOLD)), pending[0] == 'mark'
+        return 0.0, False
+
+    def peek_remaining(self, now: float | None = None) -> float | None:
+        if not self.peek or self.peek_total <= 0 or self.until <= 0:
+            return None
+        t = time.monotonic() if now is None else now
+        return max(0.0, min(1.0, (self.until - t) / self.peek_total))
 
     def locating(self) -> bool:
         return self.r.live and not self.r.fix and time.monotonic()<self.locate_until
@@ -51,6 +101,8 @@ class Play:
     def focus(self,hwnd):
         if hwnd==self.hwnd:
             return
+        if not hwnd and self.hwnd and not self.target and self.in_web_panel():
+            self.target = self.hwnd
         self.keys.watch_menu()
         self.r.motion.cancel()
         self.r.guide.hide()
@@ -65,8 +117,9 @@ class Play:
             self.nav_mask = None
             self.r.ui.return_bar()
             self.r.ui.expanded = False
-        self.hint = ''
+        self.hint = self.key_hint = ''
         self.peek = self.approach = self.scene_id = None
+        self.peek_total = 0.
         self.search = self.help_target = None
         self.area_note = self.arriving = ''
         self.r.pad.record(None)
@@ -91,8 +144,20 @@ class Play:
         self.mode = self.r.pad.mode
         self.window(None)
 
-    def panel(self) -> int:
+    def tk_panel(self) -> int:
         return gui.GetParent(self.r.root.winfo_id())
+
+    def panel(self) -> int:
+        wp = getattr(self.r, 'web_panel', None)
+        if wp is not None and getattr(wp, 'auto_exit', False):
+            hwnd = wp.find_window()
+            if hwnd:
+                return hwnd
+        return self.tk_panel()
+
+    def in_web_panel(self) -> bool:
+        panel = self.panel()
+        return panel!=self.tk_panel() and gui.GetForegroundWindow()==panel
 
     def toggle(self):
         r = self.r
@@ -104,7 +169,11 @@ class Play:
             return
         if not self.hwnd or current!=self.hwnd:
             return
-        self.switch_focus(current,self.panel())
+        dest = self.panel()
+        if getattr(self.r.web_panel,'auto_exit',False) and dest==self.tk_panel():
+            self.menu_hint()
+            return
+        self.switch_focus(current,dest)
 
     def open_menu(self,game:int):
         r = self.r
@@ -115,8 +184,11 @@ class Play:
         self.focus(None)
         self.nav_mask = None
         r.status = '已暂停' if r.fix else '等待游戏'
-        r.reset_scan()
+        r.reset_scan(keep_recent=True)
         r.last_frame = None
+        if self.panel() != self.tk_panel():
+            r.render()
+            return
         r.ui.return_bar()
         r.ui.expanded = True
         r.slide(from_game=True)
@@ -146,32 +218,68 @@ class Play:
         r.ui.area(0,0,242,40,self.accept_pending,radius=20)
         self.window(None)
 
-    def allow_return(self):
-        # 只在助手位于前台时申请本进程下次切换的权限，其他输入可能使它失效。
-        if gui.GetForegroundWindow()==self.panel():
-            ctypes.windll.user32.AllowSetForegroundWindow(os.getpid())
+    def allow_return(self, dest: int = 0) -> int:
+        panel = self.panel()
+        if not dest:
+            if gui.GetForegroundWindow()!=panel:
+                return 0
+            dest = self.target or panel
+        tid,pid = window_owner(dest)
+        if not pid and dest==panel and panel!=self.tk_panel():
+            get_pid = getattr(self.r.web_panel,'window_pid',None)
+            pid = get_pid() if get_pid else 0
+        if pid and 0<pid<0xffffffff:
+            try_window(user32.AllowSetForegroundWindow,pid)
+        return tid
 
-    @staticmethod
-    def activate(hwnd:int):
+    def activate(self,hwnd:int):
+        if not hwnd or not gui.IsWindow(hwnd):
+            return
+        fg = gui.GetForegroundWindow()
+        cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+        fg_tid,_ = window_owner(fg)
+        dst_tid = self.allow_return(hwnd)
+        attached = []
         try:
-            if gui.IsIconic(hwnd):
-                gui.ShowWindow(hwnd,wc.SW_RESTORE)
-            gui.SetForegroundWindow(hwnd)
-        except gui.error:
-            pass
+            for tid in (fg_tid,dst_tid):
+                if tid and tid!=cur_tid and tid not in attached and try_window(user32.AttachThreadInput,tid,cur_tid,True):
+                    attached.append(tid)
+            if gui.GetForegroundWindow() not in (0,fg,hwnd):
+                return
+            show = wc.SW_RESTORE if try_window(gui.IsIconic,hwnd) else wc.SW_SHOW
+            try_window(gui.ShowWindow,hwnd,show)
+            try_window(gui.BringWindowToTop,hwnd)
+            try_window(gui.SetForegroundWindow,hwnd)
+        finally:
+            for tid in reversed(attached):
+                try_window(user32.AttachThreadInput,tid,cur_tid,False)
+
+    def menu_hint(self) -> None:
+        self.pending_game = self.peek = None
+        self.pending_until = 0.
+        self.notify('请按 Alt+Tab 切出菜单')
+        self.r.update_guide()
 
     def resume(self):
         r = self.r
-        hwnd = self.target
-        if not hwnd or gui.GetForegroundWindow()!=self.panel():
+        hwnd = self.target or self.hwnd
+        if not hwnd:
             return
         if not (gui.IsWindow(hwnd) and game_window(hwnd)):
             self.target = None
             r.ui.return_bar()
             r.render()
             return
-        self.allow_return()
-        self.switch_focus(self.panel(),hwnd)
+        panel_hwnd = self.panel()
+        fg = gui.GetForegroundWindow()
+        if fg != panel_hwnd:
+            # 已由用户切回游戏时只同步状态，不从第三方窗口抢焦点。
+            if fg==hwnd:
+                self.focus(hwnd)
+                self.window('精简')
+                r.frame_rect = None
+            return
+        self.switch_focus(panel_hwnd,hwnd)
 
     def switch_focus(self,source:int,dest:int):
         r = self.r
@@ -200,8 +308,11 @@ class Play:
                     self.focus(dest)
                     self.window('精简')
                     r.frame_rect = None
-            elif foreground==source and source==self.hwnd:
+            elif foreground in (0,source) and source==self.hwnd:
                 r.report('菜单：未获得焦点，请按 Alt+Tab')
+                if dest!=self.tk_panel():
+                    self.menu_hint()
+                    return
                 self.pending_game = source
                 self.pending_until = time.monotonic()+6
                 self.peek = None
@@ -254,7 +365,15 @@ class Play:
                 if panel:
                     self.menu_input(mask)
                 else:
-                    self.check(mask,time.monotonic())
+                    now = time.monotonic()
+                    self.check(mask,now)
+                    # 长按进度环（60fps）与展开倒计时细线（~8fps）由前台轮询按需刷新，静止零开销
+                    if r.guide.bounds and not r.guide.job:
+                        hold_f, _ = self.hold_progress(now)
+                        rem = self.peek_remaining(now)
+                        if hold_f > 0.01 or (rem is not None and now - self._last_hud_pulse >= 0.12):
+                            self._last_hud_pulse = now
+                            r.guide.present()
                 delay = 16 if r.pad.desktop and (r.pad.listening or any(r.pad.bindings['鼠标'].values())
                            or any(r.pad.bindings['键盘'].values())) else 25 if mask is not None or r.guide.bounds else 350
             else:
@@ -315,6 +434,8 @@ class Play:
             verb = '标记' if r.pad.action=='mark' else '撤销'
             if n in r.plan.spots:
                 hint = f'继续按住{verb} · {r.plan.spots[n].name[:8]}'
+        if not hint and self.key_hint:
+            hint = self.key_hint
         change = self.hint!=hint
         self.hint = hint
         if action:
@@ -327,14 +448,23 @@ class Play:
     def execute(self,action,first,last,now,device='手柄'):
         r = self.r
         self.device = device
+        self.device_explicit = True
         if action=='menu':
             self.toggle()
             return
         if action in ('map','detail'):
             self.help_target = self.search = None
             mode = 'quest' if action=='detail' and r.book.tracked() else action
+            if mode!='quest' and self.peek!=mode and not (r.fix and r.boxes):
+                self.peek = None
+                self.peek_total = 0.
+                self.notify('等待定位后再展开')
+                r.update_guide()
+                return
             self.peek = None if self.peek==mode else mode
-            self.until = now+(7 if action=='map' else 15)
+            dur = 7 if action=='map' else 15
+            self.until = now+dur if self.peek else 0.
+            self.peek_total = float(dur) if self.peek else 0.
             if mode=='quest':
                 self.quest_shown = (r.tracker.current,r.tracker.step)
         elif action=='view':
@@ -369,6 +499,8 @@ class Play:
             r.update_guide()
             return
         r.last_drawn = None
+        if action in ('skip','mark','undo'):
+            r.update_guide()
         r.render()
 
     def notify(self,text):
@@ -421,7 +553,7 @@ class Play:
             # 任务名仍在但步骤文字暂时消失时，不重复弹出同一份攻略。
             if not self.quest_shown or self.quest_shown[0]!=n or key[1] is not None:
                 self.quest_shown = key
-                self.peek,self.until = 'quest',time.monotonic()+8
+                self.peek,self.until,self.peek_total = 'quest',time.monotonic()+8,8.
                 self.approach = None
         return self.peek=='quest'
 
@@ -466,7 +598,7 @@ class Play:
         self.helped.add(n)
         self.search = None
         self.help_target = n
-        self.peek,self.until = 'detail',now+7
+        self.peek,self.until,self.peek_total = 'detail',now+7,7.
 
     def preview_scene(self):
         n = self.nearby_scene()
@@ -492,7 +624,7 @@ class Play:
         elif now-self.approach[1]>=.45:
             self.previewed.add(n)
             self.approach = None
-            self.peek,self.scene_id,self.until = 'scene',n,now+6
+            self.peek,self.scene_id,self.until,self.peek_total = 'scene',n,now+6,6.
 
     def expire(self):
         tracker = self.r.tracker
@@ -501,6 +633,7 @@ class Play:
             self.r.last_drawn = None
         if self.peek and time.monotonic()>=self.until:
             self.peek = None
+            self.peek_total = 0.
             self.r.last_drawn = None
 
     def window(self,kind):

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image, ImageFilter
 from locator import ROOT, Fix, RADIUS, nearby
+from task_tracker import CHEST_WAIT, MERGE_WINDOW, PROMPT_RADIUS
 
 # 地图坐标单位。能在远处看见一只图标，不代表所有箱子在该距离都已显示。
 MIN_PASS_DIST, MAX_PASS_DIST = 10, 19.5
@@ -137,12 +138,26 @@ def reward_match(image: Image.Image, ratio: float = 1.) -> tuple[int,int,np.ndar
 
 
 def glow_visible(scene: Image.Image) -> bool:
-    # 白、青、金光柱的共同点是竖向亮带。相似灯柱只会阻止自动隐藏。
     light = np.asarray(scene.convert('L'),np.int16)
     mid = light[:,10:-10]
     prominent = (mid>145) & (mid-light[:,:-20]>25) & (mid-light[:,20:]>25)
-    columns = np.lib.stride_tricks.sliding_window_view(prominent,(13,3))
-    return bool((columns.sum(axis=(-2,-1))>=27).any())
+    def count(mask: np.ndarray) -> np.ndarray:
+        # 同一块 13×3 亮带内核对色彩和亮度起伏，避免被远处的其他亮点干扰。
+        a = np.pad(mask,((1,0),(1,0))).cumsum(0,dtype=np.int32).cumsum(1,dtype=np.int32)
+        return a[13:,3:]-a[:-13,3:]-a[13:,:-3]+a[:-13,:-3]
+    bands = count(prominent)>=27
+    if not bands.any():
+        return False
+    # 远处金色光柱可能只露出很短的一截。白光周围通常有光晕或星点。
+    r,g,b = np.asarray(scene.convert('RGB'),np.int16)[:,10:-10].transpose(2,0,1)
+    colored = ((r-b>=24)&(g-b>=10)) | ((b-r>=18)&(g-r>=12))
+    flecks = np.abs(np.diff(mid,axis=0,prepend=mid[:1]))>=6
+    if (bands & ((count(prominent & colored)>=9) | (count(prominent & flecks)>=6))).any():
+        return True
+    # 对平直、无色的亮带，仍保留中央细白光，排除宽墙面反光及两侧灯柱。
+    narrow = prominent & (mid>185) & (mid-light[:,4:-16]>20) & (mid-light[:,16:-4]>20)
+    margin = scene.width//7
+    return bool((bands & (count(narrow)>=20))[:,margin:-margin].any())
 
 
 def opening_effect(scene: Image.Image | None) -> bool:
@@ -325,7 +340,10 @@ class Observer:
         return True
 
     def awaiting_reward(self) -> bool:
-        return self.pending is not None and time.monotonic()-self.pending[1] <= 5
+        if self.pending is None:
+            return False
+        now = time.monotonic()
+        return now <= (self.retry_until or self.pending[1]+CHEST_WAIT)
 
     def read_reward(self, image: Image.Image, prompt_visible: bool) -> int | None:
         if not self.awaiting_reward():
@@ -341,9 +359,13 @@ class Observer:
         self.reward_visible = visible
         now = time.monotonic()
         if prompt_visible or not visible:
-            self.retry_until = 0.
+            if self.retry_until:
+                self.report('未记：数字未读齐时奖励图像中断',*self.candidates)
+                self.pending = None
+            elif prompt_visible and visible and appeared:
+                self.report('等待：交互提示与奖励图像重叠',*self.candidates)
             return None
-        if not appeared and now>=self.retry_until:
+        if not appeared and not self.retry_until:
             return None
         tier = reward_tier(match)
         if tier is None:
@@ -357,13 +379,13 @@ class Observer:
             if len(tiers)!=1:
                 # 动画初段数字可能还没显全，只重读同一条连续可见的奖励。
                 if appeared:
-                    self.retry_until = now+.85
+                    self.retry_until = now+MERGE_WINDOW
                     self.report('等待：奖励档位不明确',*self.candidates)
                 return None
             tier = tiers.pop()
         hits = [n for n in self.candidates if self.tiers[n]==tier]
         if len(hits)!=1:
-            self.report('未记：奖励档位不匹配或同档邻箱重复',*self.candidates)
+            self.report('未记：同档邻箱重复' if hits else '未记：奖励图像档位与候选不符',*self.candidates)
             self.pending = None
             return None
         num = hits[0]
@@ -549,7 +571,7 @@ class Observer:
         return result
 
     def watch_prompt(self, local, ignored, prompt, fix, now, result) -> bool:
-        close = [row for row in local if row[0] <= 6]
+        close = [row for row in local if row[0] <= PROMPT_RADIUS]
         ids = tuple(row[1] for row in close)
         # 已收邻箱仍须参与排除，不能把它的奖励分配给唯一未收的箱子。
         has_prompt = bool(close and prompt is not None and self.sees_prompt(prompt))

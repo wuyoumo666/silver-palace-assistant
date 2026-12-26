@@ -1,0 +1,3259 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>白银之城 · 寻宝雷达</title>
+<link rel="icon" type="image/png" sizes="256x256" href="/icon.png" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='15' fill='%23171922' stroke='%23d9b978' stroke-opacity='0.45' stroke-width='2'/%3E%3Cpath d='M14 27C14 19 20 17 32 17s18 2 18 10v2H14v-2z' fill='%23ebc880'/%3E%3Crect x='14' y='31' width='36' height='17' rx='4' fill='%23c4994e'/%3E%3Crect x='26' y='25' width='12' height='13' rx='3.5' fill='%23f7e2b2' stroke='%23171922' stroke-width='2'/%3E%3Ccircle cx='32' cy='30.5' r='1.7' fill='%23171922'/%3E%3Cpath d='M31 31.5h2l-.4 3.2h-1.2z' fill='%23171922'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-smooth: cubic-bezier(0.25, 0.8, 0.25, 1);
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    --font-mono: "SF Mono", "Cascadia Mono", Consolas, monospace;
+  }
+
+  /* ===== 深色磨砂（Midnight Frosted Glass）===== */
+  [data-theme="dark"] {
+    --stage-bg: radial-gradient(1200px 760px at 16% 12%, #202128 0%, #0e0f14 52%, #08090c 100%);
+    --orb-1: rgba(201, 168, 106, 0.14);
+    --orb-2: rgba(180, 186, 204, 0.10);
+    --win-bg: rgba(24, 26, 33, 0.78);
+    --win-border: rgba(255, 255, 255, 0.12);
+    --win-glint: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    --win-shadow: 0 32px 84px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.35);
+    --side-bg: rgba(18, 20, 26, 0.55);
+    --divider: rgba(255, 255, 255, 0.08);
+    --card-bg: rgba(255, 255, 255, 0.048);
+    --card-bg-hover: rgba(255, 255, 255, 0.075);
+    --card-solid: rgba(34, 37, 47, 0.86);
+    --card-border: rgba(255, 255, 255, 0.085);
+    --card-border-hi: rgba(255, 255, 255, 0.16);
+    --pill-bg: rgba(255, 255, 255, 0.07);
+    --pill-active-bg: rgba(255, 255, 255, 0.15);
+    --input-bg: rgba(0, 0, 0, 0.24);
+    --text-1: #f5f5f7;
+    --text-2: rgba(235, 235, 245, 0.68);
+    --text-3: rgba(235, 235, 245, 0.42);
+    --accent: #c9a86a;
+    --accent-fg: #161410;
+    --accent-grad: linear-gradient(145deg, #dfbe7e, #b58d48);
+    --accent-soft: rgba(201, 168, 106, 0.16);
+    --accent-edge: rgba(217, 190, 134, 0.44);
+    --accent-text: #e3c993;
+    --mint: #30d158;
+    --mint-soft: rgba(48, 209, 88, 0.16);
+    --amber: #ffd60a;
+    --amber-soft: rgba(255, 214, 10, 0.15);
+    --amber-text: #f3d285;
+    --rose: #ff453a;
+    --rose-soft: rgba(255, 69, 58, 0.16);
+    --purple: #bf5af2;
+    --purple-soft: rgba(191, 90, 242, 0.16);
+    --primary-bg: #f5f5f7;
+    --primary-fg: #111216;
+    --primary-hover: #ffffff;
+    --switch-off: rgba(255, 255, 255, 0.16);
+    --switch-on: #30d158;
+    --kbd-bg: rgba(255, 255, 255, 0.09);
+    --kbd-border: rgba(255, 255, 255, 0.16);
+    --modal-backdrop: rgba(6, 7, 11, 0.66);
+    --modal-bg: rgba(28, 31, 40, 0.92);
+  }
+
+  /* ===== 浅色磨砂（Daylight Frosted Glass）===== */
+  [data-theme="light"] {
+    --stage-bg: radial-gradient(1200px 760px at 18% 12%, #f1ece4 0%, #eef0f4 52%, #e4e6ec 100%);
+    --orb-1: rgba(175, 138, 76, 0.12);
+    --orb-2: rgba(155, 164, 182, 0.11);
+    --win-bg: rgba(250, 251, 254, 0.78);
+    --win-border: rgba(255, 255, 255, 0.85);
+    --win-glint: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --win-shadow: 0 28px 72px rgba(15, 23, 42, 0.14), 0 2px 10px rgba(15, 23, 42, 0.06);
+    --side-bg: rgba(242, 244, 249, 0.66);
+    --divider: rgba(15, 23, 42, 0.075);
+    --card-bg: rgba(255, 255, 255, 0.74);
+    --card-bg-hover: rgba(255, 255, 255, 0.94);
+    --card-solid: rgba(255, 255, 255, 0.92);
+    --card-border: rgba(15, 23, 42, 0.075);
+    --card-border-hi: rgba(15, 23, 42, 0.15);
+    --pill-bg: rgba(15, 23, 42, 0.055);
+    --pill-active-bg: #ffffff;
+    --input-bg: rgba(15, 23, 42, 0.045);
+    --text-1: #1d1d1f;
+    --text-2: #515158;
+    --text-3: #86868b;
+    --accent: #9e7834;
+    --accent-fg: #ffffff;
+    --accent-grad: linear-gradient(145deg, #b68e45, #8c6829);
+    --accent-soft: rgba(158, 120, 52, 0.11);
+    --accent-edge: rgba(158, 120, 52, 0.40);
+    --accent-text: #856122;
+    --mint: #248a3d;
+    --mint-soft: rgba(36, 138, 61, 0.11);
+    --amber: #b25000;
+    --amber-soft: rgba(178, 80, 0, 0.10);
+    --amber-text: #9a5b00;
+    --rose: #d70015;
+    --rose-soft: rgba(215, 0, 21, 0.09);
+    --purple: #8944ab;
+    --purple-soft: rgba(137, 68, 171, 0.10);
+    --primary-bg: #1d1d1f;
+    --primary-fg: #ffffff;
+    --primary-hover: #000000;
+    --switch-off: rgba(15, 23, 42, 0.15);
+    --switch-on: #34c759;
+    --kbd-bg: rgba(255, 255, 255, 0.85);
+    --kbd-border: rgba(15, 23, 42, 0.14);
+    --modal-backdrop: rgba(15, 23, 42, 0.28);
+    --modal-bg: rgba(252, 252, 254, 0.92);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  html, body { min-height: 100%; font-family: var(--font-sans); color: var(--text-1); user-select: none; }
+  body {
+    background: var(--stage-bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    position: relative;
+    overflow-x: hidden;
+    overflow-y: auto;
+    transition: background 0.4s var(--ease-smooth);
+  }
+
+  /* 桌面氛围光斑，用来体现毛玻璃通透感 */
+  .stage-orb {
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(88px);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .stage-orb.a { width: 520px; height: 520px; left: 8%; top: 6%; background: var(--orb-1); }
+  .stage-orb.b { width: 460px; height: 460px; right: 10%; bottom: 4%; background: var(--orb-2); }
+
+  /* 顶部原型演示栏（真实 WebView2 嵌入时隐藏） */
+  .demo-toolbar {
+    position: relative;
+    z-index: 2;
+    width: 1040px;
+    max-width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 0 4px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .demo-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    backdrop-filter: blur(16px);
+    padding: 5px 12px;
+    border-radius: 999px;
+  }
+  .demo-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 8px var(--mint); }
+  .demo-actions { display: flex; align-items: center; gap: 8px; }
+  .chip-btn {
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-1);
+    backdrop-filter: blur(16px);
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.2s var(--ease-spring);
+  }
+  .chip-btn:hover { background: var(--card-bg-hover); border-color: var(--card-border-hi); transform: translateY(-0.5px); }
+  .chip-btn:active { transform: scale(0.96); }
+
+  /* ===== 主应用窗口 ===== */
+  .app-window {
+    position: relative;
+    z-index: 2;
+    width: 1040px;
+    height: 672px;
+    max-width: 100%;
+    max-height: calc(100vh - 84px);
+    min-height: 520px;
+    border-radius: 22px;
+    background: var(--win-bg);
+    backdrop-filter: blur(36px) saturate(170%);
+    -webkit-backdrop-filter: blur(36px) saturate(170%);
+    border: 1px solid var(--win-border);
+    box-shadow: var(--win-glint), var(--win-shadow);
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    overflow: hidden;
+    transition: background 0.35s var(--ease-smooth), border-color 0.35s var(--ease-smooth);
+  }
+
+  /* ===== 左侧边栏 ===== */
+  .sidebar {
+    background: var(--side-bg);
+    border-right: 1px solid var(--divider);
+    display: flex;
+    flex-direction: column;
+    padding: 18px 14px 16px;
+    gap: 14px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 4px 6px 8px;
+  }
+  .brand-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(145deg, #252936, #14161e);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  [data-theme="light"] .brand-icon {
+    background: linear-gradient(145deg, #2b2d34, #141518);
+  }
+  .brand-title { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
+  .brand-sub { font-size: 11px; color: var(--text-3); margin-top: 1px; }
+
+  /* 侧栏实时状态小胶囊 */
+  .live-pill {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 11px;
+    border-radius: 12px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    font-size: 12px;
+  }
+  .live-pill-left { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+  .pulse {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-3);
+    transition: all 0.25s;
+  }
+  .pulse.on {
+    background: var(--mint);
+    box-shadow: 0 0 0 4px var(--mint-soft);
+    animation: breathe 2.2s infinite ease-in-out;
+  }
+  @keyframes breathe {
+    0%, 100% { box-shadow: 0 0 0 3px var(--mint-soft); }
+    50% { box-shadow: 0 0 0 6px rgba(48, 209, 88, 0.06); }
+  }
+  .live-pill-meta { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+  /* 导航列表（带弹簧滑块） */
+  .nav-list {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+  }
+  .nav-indicator {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 40px;
+    border-radius: 11px;
+    background: var(--pill-active-bg);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    border: 1px solid var(--card-border);
+    transition: transform 0.34s var(--ease-spring);
+    pointer-events: none;
+  }
+  .nav-item {
+    position: relative;
+    z-index: 1;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 11px;
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    text-align: left;
+    transition: color 0.2s;
+  }
+  .nav-item:hover { color: var(--text-1); }
+  .nav-item.active { color: var(--text-1); font-weight: 600; }
+  .nav-item svg { width: 17px; height: 17px; opacity: 0.78; flex-shrink: 0; }
+  .nav-item.active svg { opacity: 1; color: var(--accent-text); }
+  .nav-badge {
+    margin-left: auto;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    color: var(--text-2);
+  }
+
+  .side-footer {
+    border-top: 1px solid var(--divider);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .side-link {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 12.5px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+    transition: background 0.18s, color 0.18s;
+  }
+  .side-link:hover { background: var(--pill-bg); color: var(--text-1); }
+  .side-link svg { width: 15px; height: 15px; opacity: 0.75; }
+
+  /* ===== 右侧主区域 ===== */
+  .main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+  }
+
+  .topbar {
+    height: 58px;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--divider);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .topbar-head {
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    overflow: hidden;
+  }
+  .topbar-title { font-size: 17px; font-weight: 650; letter-spacing: -0.015em; white-space: nowrap; }
+  .topbar-sub { font-size: 12px; color: var(--text-3); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+  .win-ctrls { display: flex; gap: 6px; margin-left: 6px; }
+  .win-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid transparent;
+    background: var(--pill-bg);
+    color: var(--text-2);
+    font-size: 14px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: all 0.18s;
+  }
+  .win-btn:hover { background: var(--pill-active-bg); color: var(--text-1); }
+  .win-btn.close:hover { background: var(--rose); color: #fff; }
+
+  /* 内容滚动区 */
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 22px 26px 26px;
+    position: relative;
+  }
+  .content::-webkit-scrollbar { width: 6px; }
+  .content::-webkit-scrollbar-thumb { background: var(--card-border-hi); border-radius: 999px; }
+
+  /* 零闪烁淡入切页 */
+  .view { display: none; }
+  .view.active {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    animation: viewIn 0.24s var(--ease-spring);
+  }
+  .view.active > * { flex-shrink: 0; min-width: 0; }
+  @keyframes viewIn {
+    from { opacity: 0; transform: translateY(7px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ===== 通用组件 ===== */
+  .card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 18px 20px;
+    transition: border-color 0.2s, background 0.2s;
+  }
+  .card-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-bottom: 14px;
+  }
+  .card-title { font-size: 13.5px; font-weight: 600; color: var(--text-1); display: flex; align-items: center; gap: 8px; }
+  .card-meta { font-size: 12px; color: var(--text-3); }
+
+  .btn {
+    border: 1px solid var(--card-border);
+    background: var(--pill-bg);
+    color: var(--text-1);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 8px 15px;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    transition: all 0.2s var(--ease-spring);
+  }
+  .btn:hover { background: var(--pill-active-bg); border-color: var(--card-border-hi); }
+  .btn:active { transform: scale(0.96); }
+  .btn.primary {
+    background: var(--primary-bg);
+    color: var(--primary-fg);
+    border-color: transparent;
+    font-weight: 600;
+    padding: 9px 18px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+  }
+  .btn.primary:hover { background: var(--primary-hover); transform: translateY(-0.5px); }
+  .btn.accent {
+    background: var(--accent-grad);
+    color: var(--accent-fg);
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .btn.accent:hover { filter: brightness(1.08); }
+  .btn.danger {
+    background: var(--rose-soft);
+    color: var(--rose);
+    border-color: rgba(255, 69, 58, 0.25);
+    font-weight: 600;
+  }
+  .btn.sm { font-size: 12px; padding: 6px 12px; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--accent-text); padding: 6px 10px; }
+  .btn.ghost:hover { background: var(--accent-soft); }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .tag.mint { background: var(--mint-soft); color: var(--mint); }
+  .tag.amber { background: var(--amber-soft); color: var(--amber-text); }
+  .tag.blue { background: var(--accent-soft); color: var(--accent-text); }
+  .tag.purple { background: var(--purple-soft); color: var(--purple); }
+  .tag.rose { background: var(--rose-soft); color: var(--rose); }
+
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ===== 分段控制器（Apple Segmented Control）===== */
+  .segment {
+    display: inline-flex;
+    background: var(--input-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 11px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .segment button {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 6px 13px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.22s var(--ease-spring);
+  }
+  .segment button.active {
+    background: var(--pill-active-bg);
+    color: var(--text-1);
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  }
+
+  /* ===== Apple Toggle Switch ===== */
+  .switch {
+    position: relative;
+    width: 42px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--switch-off);
+    border: none;
+    cursor: pointer;
+    transition: background 0.24s var(--ease-smooth);
+    flex-shrink: 0;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+    transition: transform 0.28s var(--ease-spring);
+  }
+  .switch.on { background: var(--switch-on); }
+  .switch.on::after { transform: translateX(18px); }
+  .slider-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 196px;
+  }
+  .slider-ctrl input[type="range"] {
+    flex: 1;
+    accent-color: var(--accent);
+    height: 4px;
+    cursor: pointer;
+  }
+  .slider-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-text);
+    min-width: 40px;
+    text-align: right;
+  }
+
+  /* ===== 视图 1：总览 Hero ===== */
+  .hero-card {
+    background: linear-gradient(135deg, var(--card-bg-hover), var(--card-bg));
+    border: 1px solid var(--card-border-hi);
+    border-radius: 18px;
+    padding: 20px 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .hero-left { display: flex; flex-direction: column; gap: 6px; min-width: 260px; flex: 1; }
+  .hero-kicker { font-size: 12px; color: var(--accent-text); font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .hero-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; }
+  .hero-desc { font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .health-strip {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(390px, 1fr)); gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+
+  .stat-box {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 14px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .stat-label { font-size: 12px; color: var(--text-2); }
+  .stat-value { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+  .stat-bar { height: 5px; border-radius: 999px; background: var(--pill-bg); overflow: hidden; margin-top: 2px; }
+  .stat-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.5s var(--ease-spring); }
+
+  /* 采集刷新倒计时项 */
+  .respawn-list { display: flex; flex-direction: column; gap: 8px; }
+  .respawn-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--input-bg);
+    border: 1px solid var(--card-border);
+    font-size: 13px;
+    min-width: 0;
+  }
+  .respawn-info { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+  .respawn-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .respawn-ops { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .color-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+
+  /* 记录列表行 */
+  .list-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 12px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    transition: background 0.15s, border-color 0.15s;
+    min-width: 0;
+  }
+  .list-row:hover { background: var(--card-bg-hover); border-color: var(--card-border); }
+  .list-row + .list-row { border-top: 1px solid var(--divider); border-radius: 0; }
+  .list-row:hover + .list-row { border-top-color: transparent; }
+
+  /* ===== 视图 2：筛选与路线 ===== */
+  .filter-layout { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 14px; align-items: start; }
+  .group-nav { display: flex; flex-direction: column; gap: 6px; }
+  .group-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 10px 12px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .group-btn:hover { background: var(--pill-bg); color: var(--text-1); }
+  .group-btn.active { background: var(--card-bg-hover); border-color: var(--card-border-hi); color: var(--text-1); font-weight: 600; }
+
+  .target-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 9px; }
+  .target-chip {
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    transition: all 0.2s var(--ease-spring);
+  }
+  .target-chip:hover { border-color: var(--card-border-hi); color: var(--text-1); }
+  .target-chip.selected {
+    background: var(--accent-soft);
+    border-color: var(--accent-edge);
+    color: var(--text-1);
+    font-weight: 600;
+  }
+  .check-box {
+    width: 18px;
+    height: 18px;
+    border-radius: 6px;
+    border: 1.5px solid var(--card-border-hi);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 800;
+    transition: all 0.18s;
+  }
+  .target-chip.selected .check-box {
+    background: var(--accent-grad);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    box-shadow: 0 2px 6px rgba(181, 141, 72, 0.28);
+  }
+
+  /* 分享码输入框 */
+  .share-box {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .text-input {
+    flex: 1;
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-1);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 0 12px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .text-input:focus { border-color: var(--accent); }
+
+  /* ===== 视图 4：灵动岛真实交互预览舞台 ===== */
+  .island-stage {
+    position: relative;
+    border-radius: 18px;
+    padding: 18px 20px 18px;
+    background:
+      radial-gradient(480px 180px at 50% 0%, rgba(120, 155, 220, 0.22), transparent 72%),
+      linear-gradient(160deg, #161b26 0%, #10131a 60%, #1b1916 100%);
+    border: 1px solid var(--card-border-hi);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 16px;
+  }
+  .island-stage-label {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.56);
+  }
+  .island-stage-controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  /* Apple 灵动岛组件（仿真 Win32 UpdateLayeredWindow 液态二阶弹簧效果） */
+  .dyn-island {
+    position: relative;
+    background: linear-gradient(180deg, rgba(18, 20, 26, 0.94), rgba(10, 12, 18, 0.96));
+    backdrop-filter: blur(28px) saturate(185%);
+    border: 1px solid rgba(217, 185, 120, 0.34);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 20px 46px rgba(0, 0, 0, 0.58);
+    color: #f5f5f7;
+    border-radius: 26px;
+    width: 282px;
+    padding: 8px 14px 8px 9px;
+    transition:
+      width 0.48s cubic-bezier(0.34, 1.38, 0.64, 1),
+      border-radius 0.44s cubic-bezier(0.34, 1.28, 0.64, 1),
+      padding 0.42s cubic-bezier(0.34, 1.28, 0.64, 1),
+      border-color 0.32s ease,
+      box-shadow 0.36s ease;
+    overflow: hidden;
+    cursor: pointer;
+    will-change: width, transform, border-radius;
+  }
+  .dyn-island::before {
+    content: "";
+    position: absolute;
+    left: -14px;
+    top: -12px;
+    width: 118px;
+    height: 74px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(217, 185, 120, 0.28) 0%, rgba(217, 185, 120, 0) 70%);
+    pointer-events: none;
+    transition: opacity 0.35s ease, background 0.35s ease;
+  }
+  .dyn-island.popping {
+    animation: islandPop 0.42s cubic-bezier(0.22, 1.45, 0.48, 1);
+  }
+  @keyframes islandPop {
+    0% { transform: scale(1, 1); }
+    32% { transform: scale(1.045, 1.028); }
+    68% { transform: scale(0.992, 0.996); }
+    100% { transform: scale(1, 1); }
+  }
+  .dyn-island.compact { width: 50px; padding: 8px; border-radius: 26px; }
+  .dyn-island.compact::before { opacity: 0.25; }
+  .dyn-island.expanded {
+    width: 360px;
+    border-radius: 22px;
+    padding: 10px 14px 14px;
+    border-color: rgba(217, 185, 120, 0.44);
+  }
+  .dyn-island.near-mode {
+    width: 266px;
+    border-color: rgba(86, 214, 134, 0.50);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 0 26px rgba(48, 209, 88, 0.22),
+      0 20px 46px rgba(0, 0, 0, 0.56);
+  }
+  .dyn-island.near-mode::before {
+    background: radial-gradient(circle, rgba(48, 209, 88, 0.40) 0%, rgba(48, 209, 88, 0) 70%);
+  }
+  .dyn-island.toast-mode {
+    width: 318px;
+    border-color: rgba(48, 209, 88, 0.58);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      0 0 30px rgba(48, 209, 88, 0.26),
+      0 20px 46px rgba(0, 0, 0, 0.58);
+  }
+  .dyn-island.toast-mode::before {
+    background: radial-gradient(circle, rgba(48, 209, 88, 0.48) 0%, rgba(48, 209, 88, 0) 72%);
+  }
+
+  .island-head {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 32px;
+  }
+  .island-arrow {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(217, 185, 120, 0.28);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    transition: transform 0.44s cubic-bezier(0.34, 1.36, 0.64, 1), background 0.28s, border-color 0.28s;
+  }
+  .island-arrow.ok {
+    background: rgba(48, 209, 88, 0.22);
+    border-color: rgba(122, 229, 152, 0.45);
+    color: #30d158;
+  }
+  .island-arrow.near {
+    background: rgba(48, 209, 88, 0.18);
+    border-color: rgba(48, 209, 88, 0.55);
+    color: #7ae598;
+    animation: sonarRing 1.8s ease-in-out infinite;
+  }
+  @keyframes sonarRing {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(48, 209, 88, 0.36); }
+    55% { box-shadow: 0 0 0 6px rgba(48, 209, 88, 0); }
+  }
+  .island-head-text {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    transition: opacity 0.24s ease, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease;
+  }
+  .island-head-text.switching {
+    opacity: 0;
+    transform: translateY(3px);
+    filter: blur(3px);
+  }
+  .island-title { font-size: 14px; font-weight: 700; color: #f5f5f7; overflow: hidden; text-overflow: ellipsis; }
+  .island-dist { font-size: 14px; font-weight: 700; color: #f4d38c; font-variant-numeric: tabular-nums; margin-left: 10px; }
+  .dyn-island.compact .island-head-text { display: none; }
+
+  .island-body {
+    position: relative;
+    z-index: 1;
+    max-height: 0;
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(-8px) scale(0.97);
+    transform-origin: top center;
+    transition:
+      max-height 0.46s cubic-bezier(0.34, 1.32, 0.64, 1),
+      opacity 0.24s ease,
+      filter 0.28s ease,
+      transform 0.42s cubic-bezier(0.34, 1.32, 0.64, 1),
+      margin-top 0.36s;
+  }
+  .dyn-island.expanded .island-body {
+    max-height: 228px;
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0) scale(1);
+    margin-top: 10px;
+    transition-delay: 0.05s;
+  }
+  .island-map-mock {
+    height: 92px;
+    border-radius: 13px;
+    background:
+      linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px) 0 0 / 24px 24px,
+      linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px) 0 0 / 24px 24px,
+      radial-gradient(circle at 58% 45%, rgba(244, 211, 140, 0.22), rgba(20, 24, 34, 0.95));
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    position: relative;
+    overflow: hidden;
+  }
+  .island-scene-tip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+    font-size: 12px;
+    color: rgba(245, 245, 247, 0.86);
+  }
+  .island-keys {
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    justify-content: center;
+    gap: 14px;
+    font-size: 11px;
+    color: rgba(235, 235, 245, 0.65);
+  }
+  .kbd {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--kbd-bg);
+    border: 1px solid var(--kbd-border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-1);
+    margin-right: 4px;
+  }
+  .dyn-island .kbd { background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.18); color: #fff; }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+    padding: 13px 0;
+  }
+  .setting-row > div:first-child { flex: 1; min-width: 240px; }
+  .setting-row + .setting-row { border-top: 1px solid var(--divider); }
+  .setting-name { font-size: 13.5px; font-weight: 550; }
+  .setting-desc { font-size: 12px; color: var(--text-2); margin-top: 3px; line-height: 1.45; }
+
+  /* ===== 3 步交互式新手指引弹层 ===== */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: var(--modal-backdrop);
+    backdrop-filter: blur(12px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    animation: fadeIn 0.22s ease;
+  }
+  .modal-backdrop.open { display: flex; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+  .guide-modal {
+    width: 560px;
+    max-width: 100%;
+    max-height: 100%;
+    overflow-y: auto;
+    border-radius: 22px;
+    background: var(--modal-bg);
+    border: 1px solid var(--win-border);
+    box-shadow: var(--win-glint), 0 28px 72px rgba(0, 0, 0, 0.45);
+    padding: 24px 26px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    animation: modalPop 0.32s var(--ease-spring);
+  }
+  @keyframes modalPop {
+    from { opacity: 0; transform: scale(0.95) translateY(10px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .step-dots { display: flex; gap: 6px; align-items: center; }
+  .step-dots span {
+    height: 5px;
+    width: 18px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    transition: all 0.3s var(--ease-spring);
+  }
+  .step-dots span.active { width: 34px; background: var(--accent); }
+  .step-dots span.done { background: var(--mint); }
+
+  .guide-step-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 15px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  #guideBody {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .check-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    padding: 6px 0;
+  }
+
+  body.app-mode {
+    padding: 0;
+    overflow: hidden;
+  }
+  body.app-mode .demo-toolbar,
+  body.app-mode .win-ctrls {
+    display: none;
+  }
+  body.app-mode .app-window {
+    width: 100vw;
+    height: 100vh;
+    max-width: none;
+    max-height: none;
+    min-height: 0;
+    border-radius: 0;
+    border: none;
+    box-shadow: none;
+  }
+
+  /* ===== 交互大地图 & 任务簿 & 改键样式 ===== */
+  .map-shell {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 268px;
+    gap: 14px;
+    min-height: 460px;
+  }
+  @media (max-width: 920px) {
+    .map-shell { grid-template-columns: 1fr; }
+  }
+  .map-canvas-wrap {
+    position: relative;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0d1016;
+    border: 1px solid var(--card-border-hi);
+    min-height: 440px;
+    cursor: grab;
+  }
+  .map-canvas-wrap:active { cursor: grabbing; }
+  #mapCanvas { width: 100%; height: 100%; display: block; }
+  .map-hud-tip {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(14, 16, 22, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: rgba(245, 245, 247, 0.85);
+    font-size: 11.5px;
+    backdrop-filter: blur(12px);
+    pointer-events: none;
+  }
+  .map-detail-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .spot-photo {
+    width: 100%;
+    height: 152px;
+    object-fit: cover;
+    border-radius: 12px;
+    border: 1px solid var(--card-border-hi);
+    background: var(--input-bg);
+  }
+  .quest-shell {
+    display: grid;
+    grid-template-columns: 310px minmax(0, 1fr);
+    gap: 14px;
+    min-height: 440px;
+  }
+  @media (max-width: 900px) {
+    .quest-shell { grid-template-columns: 1fr; }
+  }
+  .quest-list-box {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 8px;
+    max-height: 470px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .quest-item {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-1);
+    text-align: left;
+    padding: 10px 11px;
+    border-radius: 11px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: all 0.16s;
+  }
+  .quest-item:hover { background: var(--card-bg-hover); }
+  .quest-item.active { background: var(--accent-soft); border-color: var(--accent-edge); }
+  .quest-step-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1.5;
+    transition: all 0.16s;
+  }
+  .quest-step-row:hover { border-color: var(--card-border-hi); }
+  .quest-step-row.active { background: var(--accent-soft); border-color: var(--accent-edge); }
+  .select-input {
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    background: var(--input-bg);
+    color: var(--text-1);
+    font-family: inherit;
+    font-size: 12.5px;
+    padding: 0 10px;
+    outline: none;
+  }
+  .bind-table { display: flex; flex-direction: column; }
+  .bind-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 0;
+  }
+  .bind-row + .bind-row { border-top: 1px solid var(--divider); }
+  .bind-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .key-btn {
+    border: 1px solid var(--card-border-hi);
+    background: var(--input-bg);
+    color: var(--text-1);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 5px 11px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: all 0.16s;
+  }
+  .key-btn:hover { border-color: var(--accent); }
+  .key-btn.recording {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-text);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  /* 轻提示 Toast */
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 99;
+    background: rgba(20, 22, 28, 0.92);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(20px);
+    padding: 10px 18px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+    transition: all 0.32s var(--ease-spring);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+  <div class="stage-orb a"></div>
+  <div class="stage-orb b"></div>
+
+  <!-- 顶部原型体验工具条 -->
+  <div class="demo-toolbar">
+    <div class="demo-badge">
+      <span class="dot"></span>
+      <span><strong>交互原型预览</strong> · Apple 毛玻璃极简风（WebView2 正式前端骨架）</span>
+    </div>
+    <div class="demo-actions">
+      <button class="chip-btn" onclick="openGuide()">重播新手指引</button>
+      <button class="chip-btn" id="themeBtn" onclick="toggleTheme()">切换浅色磨砂</button>
+    </div>
+  </div>
+
+  <!-- 主应用窗口 -->
+  <div class="app-window">
+    <!-- 左侧导航栏 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+            <defs>
+              <linearGradient id="brandChestTop" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#f7e2b2"/>
+                <stop offset="100%" stop-color="#c4974b"/>
+              </linearGradient>
+              <linearGradient id="brandChestBot" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#d4ad64"/>
+                <stop offset="100%" stop-color="#9b712d"/>
+              </linearGradient>
+            </defs>
+            <path d="M10 26C10 17.5 16.5 14 32 14C47.5 14 54 17.5 54 26V29H10V26Z" fill="url(#brandChestTop)"/>
+            <rect x="18" y="15" width="4" height="14" fill="#14161e" fill-opacity="0.28"/>
+            <rect x="42" y="15" width="4" height="14" fill="#14161e" fill-opacity="0.28"/>
+            <path d="M10 32H54V45C54 48.8 50.8 52 47 52H17C13.2 52 10 48.8 10 45V32Z" fill="url(#brandChestBot)"/>
+            <rect x="18" y="32" width="4" height="20" fill="#14161e" fill-opacity="0.30"/>
+            <rect x="42" y="32" width="4" height="20" fill="#14161e" fill-opacity="0.30"/>
+            <rect x="25" y="25" width="14" height="15" rx="4" fill="#f7e2b2" stroke="#151720" stroke-width="2.6"/>
+            <circle cx="32" cy="31" r="2.1" fill="#151720"/>
+            <path d="M30.8 32.2H33.2L32.7 36.2H31.3L30.8 32.2Z" fill="#151720"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">寻宝雷达</div>
+          <div class="brand-sub" id="brandVer">白银之城 · v0.3.0</div>
+        </div>
+      </div>
+
+      <div class="live-pill">
+        <div class="live-pill-left">
+          <span class="pulse" id="livePulse"></span>
+          <span id="liveLabel">离线待命</span>
+        </div>
+        <span class="live-pill-meta" id="liveOcr">OCR 62ms</span>
+      </div>
+
+      <nav class="nav-list" id="navList">
+        <div class="nav-indicator" id="navIndicator"></div>
+        <button class="nav-item active" data-view="radar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>总览与雷达</span>
+        </button>
+        <button class="nav-item" data-view="map">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z"/><path d="M9 3v15M15 6v15"/></svg>
+          <span>交互大地图</span>
+        </button>
+        <button class="nav-item" data-view="quests">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>任务簿</span>
+        </button>
+        <button class="nav-item" data-view="targets">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+          <span>筛选与路线</span>
+          <span class="nav-badge" id="navFilterCount">3</span>
+        </button>
+        <button class="nav-item" data-view="records">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+          <span>记录与存档</span>
+          <span class="nav-badge" id="navDoneCount">184</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.4 1z"/></svg>
+          <span>灵动岛与设置</span>
+        </button>
+      </nav>
+
+      <div class="side-footer">
+        <button class="side-link" onclick="openGuide()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+          <span>新手使用指引</span>
+        </button>
+        <button class="side-link" onclick="toggleTheme()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          <span id="sideThemeText">切换浅色主题</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 右侧主内容 -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-head">
+          <span class="topbar-title" id="pageTitle">总览与雷达</span>
+          <span class="topbar-sub" id="pageSub">纯本机识图 · 零内存侵入</span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn accent" id="returnGameBtn" style="display:none" onclick="returnGameAction()">回到游戏</button>
+          <button class="btn primary" id="liveMainBtn" onclick="toggleLive()">开启实时识别</button>
+          <div class="win-ctrls">
+            <button class="win-btn" title="最小化到托盘" onclick="showToast('已最小化，按菜单快捷键可随时呼出')">−</button>
+            <button class="win-btn close" title="关闭" onclick="showToast('演示原型：不会退出窗口')">×</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="content">
+        <!-- ===== 页面 1：总览与雷达 ===== -->
+        <section class="view active" id="view-radar">
+          <div class="hero-card">
+            <div class="hero-left">
+              <div class="hero-kicker">
+                <span>当前目标</span>
+                <span class="tag blue" id="heroProfileTag">存档：主号</span>
+                <span class="tag amber" id="heroDistTag">等待定位</span>
+              </div>
+              <div class="hero-title" id="heroTargetTitle">精工宝箱 · 旧港钟楼南侧</div>
+              <div class="hero-desc">
+                <span>筛选：<strong id="heroFilterSummary" style="color:var(--text-1)">基础、精工、珍藏宝箱</strong></span>
+                <span>·</span>
+                <span id="heroCoord">坐标 <span class="num">2418, 1304</span></span>
+              </div>
+              <div class="health-strip" style="margin-top:6px">
+                <span class="tag mint" id="mapStatusTag">● 地图包就绪（1422 点）</span>
+                <span class="tag mint" id="ocrStatusTag">● Windows OCR 就绪</span>
+                <span class="tag" id="hdrChip">● HDR 已关闭</span>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0">
+              <button class="btn" onclick="switchView('targets')">调整筛选目标</button>
+              <button class="btn ghost" onclick="switchView('settings')">预览游戏内灵动岛 ›</button>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="stat-box">
+              <span class="stat-label">已确认收集</span>
+              <span class="stat-value" id="statDone">184 <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ 520</span></span>
+              <div class="stat-bar"><span id="statDoneBar" style="width:35.4%"></span></div>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">路过跳过 / 疑似已开</span>
+              <span class="stat-value" id="statSkip">19 <span style="font-size:12px;font-weight:500;color:var(--text-3)">可随时找回</span></span>
+              <div class="stat-bar"><span id="statSkipBar" style="width:22%;background:var(--amber)"></span></div>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">自动备份保护</span>
+              <span class="stat-value" id="statBackup">10 <span style="font-size:12px;font-weight:500;color:var(--text-3)">份滚动快照</span></span>
+              <div class="stat-bar"><span id="statBackupBar" style="width:100%;background:var(--mint)"></span></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <!-- 第二批功能：可刷新采集物倒计时 -->
+            <div class="card">
+              <div class="card-title-row">
+                <div class="card-title">
+                  <span>可刷新采集物倒计时</span>
+                  <span class="tag purple">新功能</span>
+                </div>
+                <span class="card-meta">独立 respawn.json</span>
+              </div>
+              <div class="respawn-list" id="respawnList"></div>
+            </div>
+
+            <!-- 最近自动记录 -->
+            <div class="card">
+              <div class="card-title-row">
+                <div class="card-title">最近自动消点</div>
+                <button class="btn ghost sm" onclick="switchView('records')">全部记录 ›</button>
+              </div>
+              <div id="recentRecords"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 页面 2：交互大地图 ===== -->
+        <section class="view" id="view-map">
+          <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <div class="segment" id="layerSegment">
+                <button class="active" onclick="setMapLayer(false, this)">地表层</button>
+                <button onclick="setMapLayer(true, this)">地下层</button>
+              </div>
+              <button class="btn sm" id="toggleDoneMapBtn" onclick="toggleShowDoneOnMap()">显示已收：关</button>
+              <button class="btn sm" onclick="resetMapCamera()">重置视角</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <button class="btn sm" onclick="screenshotLocateAction()">截图定位</button>
+              <button class="btn sm accent" onclick="switchView('targets')">筛选点位</button>
+            </div>
+          </div>
+
+          <div class="map-shell">
+            <div class="map-canvas-wrap" id="mapWrap">
+              <canvas id="mapCanvas"></canvas>
+              <div class="map-hud-tip">滚轮缩放 · 拖拽移动 · 左键点位看实景 · 右键设离线起点</div>
+            </div>
+            <div class="map-detail-card" id="mapDetailCard">
+              <div style="font-size:14px;font-weight:650">点位详情</div>
+              <div style="font-size:12.5px;color:var(--text-2);line-height:1.6">
+                在左侧地图上点击任意彩色点位，可查看实景图、坐标、密码或解谜提示，并一键设为导航目标或标记已收集。<br/><br/>
+                <strong>离线规划路线</strong>：在地图任意位置<strong>点击右键</strong>即可设为起点，自动规划最近收集路线。
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 页面 3：任务簿 ===== -->
+        <section class="view" id="view-quests">
+          <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <div class="segment" id="questKindSeg">
+                <button class="active" onclick="setQuestKind('全部', this)">全部</button>
+                <button onclick="setQuestKind('差事', this)">差事</button>
+                <button onclick="setQuestKind('轶闻', this)">轶闻</button>
+                <button onclick="setQuestKind('流言', this)">流言</button>
+              </div>
+              <select class="select-input" id="questStatusSel" onchange="renderQuests()">
+                <option value="未完成">仅未完成</option>
+                <option value="可尝试">仅可尝试</option>
+                <option value="全部">全部状态</option>
+                <option value="已完成">已完成</option>
+              </select>
+              <select class="select-input" id="questAreaSel" onchange="renderQuests()">
+                <option value="-1">全部街区</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <input class="text-input" id="questSearch" style="width:165px;height:34px;font-family:inherit" placeholder="搜索任务名 / 角色…" oninput="renderQuests()" />
+              <select class="select-input" id="questPhaseSel" title="当前主线进度" onchange="saveQuestProgress()">
+                <option value="-1">主线：未设</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="quest-shell">
+            <div class="quest-list-box" id="questListBox"></div>
+            <div class="card" id="questDetailBox" style="display:flex;flex-direction:column;gap:12px;min-height:420px">
+              <div style="color:var(--text-3);font-size:13px;padding:24px;text-align:center">点击左侧任务查看接取条件与步骤攻略</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 页面 4：筛选与路线 ===== -->
+        <section class="view" id="view-targets">
+          <div class="card" style="padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="font-size:12.5px;color:var(--text-2);margin-right:4px">快捷预设</span>
+              <button class="btn sm" id="preset-寻宝" onclick="applyPreset('寻宝')">寻宝</button>
+              <button class="btn sm" id="preset-采集" onclick="applyPreset('采集')">采集</button>
+              <button class="btn sm" id="preset-任务" onclick="applyPreset('任务')">任务</button>
+              <button class="btn sm ghost" onclick="selectAllTargets()">全选</button>
+              <button class="btn sm ghost" onclick="clearAllTargets()">清空</button>
+            </div>
+            <span class="tag blue" id="selectedSummaryBadge">已选 3 类 · 自动保存</span>
+          </div>
+
+          <div class="filter-layout">
+            <div class="group-nav" id="groupNav"></div>
+            <div class="card" style="display:flex;flex-direction:column;gap:14px">
+              <div class="card-title-row" style="margin-bottom:0">
+                <div class="card-title" id="currentGroupTitle">宝箱与解谜</div>
+                <button class="btn ghost sm" onclick="keepOnlyCurrentGroup()">只保留这一组</button>
+              </div>
+              <div class="target-grid" id="targetGrid"></div>
+            </div>
+          </div>
+
+          <!-- 第二批功能：路线与筛选分享码 -->
+          <div class="card">
+            <div class="card-title-row" style="margin-bottom:10px">
+              <div class="card-title">
+                <span>路线 / 筛选分享码</span>
+                <span class="tag purple">零服务器</span>
+              </div>
+              <span class="card-meta">压缩短码，复制发给好友即可一键同步同款路线</span>
+            </div>
+            <div class="share-box">
+              <input class="text-input" id="shareCodeInput" readonly placeholder="点击右侧生成当前筛选与路线分享码…" />
+              <button class="btn sm" onclick="generateShareCode()">生成并复制</button>
+              <button class="btn sm accent" onclick="importShareCode()">导入分享码</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 页面 3：记录与存档 ===== -->
+        <section class="view" id="view-records">
+          <!-- 第二批功能：多存档切换 -->
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">
+                <span>本地多账号存档</span>
+                <span class="tag purple">新功能</span>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="btn sm" onclick="createProfile()">+ 新建存档</button>
+                <button class="btn sm" onclick="openDataFolder()">打开数据目录</button>
+              </div>
+            </div>
+            <div class="grid-3" id="profileGrid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <div class="segment" id="recordSegment">
+                <button class="active" onclick="setRecordTab('自动', this)">自动确认</button>
+                <button onclick="setRecordTab('疑似', this)">疑似已开</button>
+                <button onclick="setRecordTab('延后', this)">路过延后</button>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="btn sm" onclick="clearDeferredAction()">清空延后</button>
+                <button class="btn sm" onclick="exportDiagnosisAction()">导出脱敏诊断</button>
+              </div>
+            </div>
+            <div id="recordsList"></div>
+          </div>
+
+          <div class="card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px">
+            <div>
+              <div class="setting-name">Gucia Library 进度互通</div>
+              <div class="setting-desc">导入合并网页端已收点位，或导出 JSON 同步回网页地图</div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn sm" onclick="importProgressAction()">导入进度</button>
+              <button class="btn sm" onclick="exportProgressAction()">导出进度</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 页面 4：灵动岛与设置 ===== -->
+        <section class="view" id="view-settings">
+          <!-- 灵动岛实时实验室 -->
+          <div class="island-stage">
+            <div class="island-stage-label">
+              <span>游戏内灵动岛实时效果（原生 Win32 逐像素透明，不抢焦点）</span>
+              <span style="color:rgba(244,211,140,0.9)">点下方胶囊体验弹簧展开 ▾</span>
+            </div>
+
+            <div class="dyn-island" id="dynIsland" onclick="cycleIslandState()">
+              <div class="island-head">
+                <div class="island-arrow" id="islandArrow">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 3.5L18.5 19.5L12 16L5.5 19.5L12 3.5Z" fill="#f4d38c"/>
+                  </svg>
+                </div>
+                <div class="island-head-text">
+                  <span class="island-title" id="islandTitle">旧港区 · 精工宝箱</span>
+                  <span class="island-dist" id="islandDist">沿街 36米</span>
+                </div>
+              </div>
+              <div class="island-body">
+                <div class="island-map-mock">
+                  <svg width="100%" height="100%" viewBox="0 0 328 92" fill="none">
+                    <path d="M164 62 C164 40, 198 44, 224 26" stroke="#f4d38c" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="4 4"/>
+                    <circle cx="164" cy="62" r="8" fill="rgba(255,255,255,0.18)"/>
+                    <circle cx="164" cy="62" r="4.5" fill="#ffffff"/>
+                    <circle cx="224" cy="26" r="8.5" fill="#f4d38c"/>
+                    <text x="224" y="30" text-anchor="middle" fill="#14151a" font-size="10" font-weight="700">1</text>
+                    <circle cx="272" cy="48" r="7" fill="#e5e5ea"/>
+                    <text x="272" y="51.5" text-anchor="middle" fill="#14151a" font-size="9.5" font-weight="700">2</text>
+                  </svg>
+                </div>
+                <div class="island-scene-tip">
+                  <span>01 精工宝箱 · 高台钟楼侧门</span>
+                  <span style="color:#f4d38c;font-weight:600">2418, 1304</span>
+                </div>
+                <div class="island-keys">
+                  <span><span class="kbd">Alt+R</span>菜单</span>
+                  <span><span class="kbd">Alt+E</span>实景攻略</span>
+                  <span><span class="kbd">Alt+F</span>标收集</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="island-stage-controls">
+              <button class="chip-btn" style="color:#f5f5f7;background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.14)" onclick="setIslandMode('normal')">普通胶囊</button>
+              <button class="chip-btn" style="color:#f5f5f7;background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.14)" onclick="setIslandMode('near')">贴近目标</button>
+              <button class="chip-btn" style="color:#f5f5f7;background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.14)" onclick="setIslandMode('expanded')">展开地图/实景</button>
+              <button class="chip-btn" style="color:#f5f5f7;background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.14)" onclick="setIslandMode('toast')">自动消箱提示</button>
+              <button class="chip-btn" style="color:#f5f5f7;background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.14)" onclick="setIslandMode('compact')">仅箭头模式</button>
+              <button class="chip-btn" style="color:#f7e2b2;background:rgba(219,185,118,0.18);border-color:rgba(219,185,118,0.45)" onclick="previewRealIsland()">桌面实机试弹 3 秒</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">游戏内显示形态</div>
+                <div class="setting-desc">切换灵动岛样式，进游戏后拖动即可吸附到任意角落</div>
+              </div>
+              <div class="segment" id="displaySegment">
+                <button class="active" data-mode="精简" onclick="setDisplayStyle('精简', this)">灵动岛</button>
+                <button data-mode="仅箭头" onclick="setDisplayStyle('仅箭头', this)">仅箭头</button>
+                <button data-mode="完整面板" onclick="setDisplayStyle('完整面板', this)">完整面板</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">灵动岛停靠位置</div>
+                <div class="setting-desc" id="islandPosDesc">进游戏可直接拖到任意位置；拖歪了点右侧可一键归位</div>
+              </div>
+              <div class="segment" id="islandPosSegment">
+                <button class="active" data-pos="default" onclick="setIslandPosition('default', this)">默认（小地图旁）</button>
+                <button data-pos="left" onclick="setIslandPosition('left', this)">左侧竖栏</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">锁定位置并穿透鼠标</div>
+                <div class="setting-desc">调好位置后开启，鼠标可直接点穿灵动岛不挡游戏画面（展开时右键仍可快速收起未锁定态）</div>
+              </div>
+              <button class="switch" id="hudLockSwitch" onclick="toggleBoolSetting('set_hud_lock', 'hudLock', this)"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">灵动岛整体缩放</div>
+                <div class="setting-desc">按个人显示器视距微调灵动岛大小（80% ~ 130%，支持贴底向上展开）</div>
+              </div>
+              <div class="slider-ctrl">
+                <input type="range" id="hudScaleRange" min="80" max="130" step="5" value="100"
+                       oninput="previewHudTuning()" onchange="commitHudScale(this.value)" />
+                <span class="slider-val" id="hudScaleVal">100%</span>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">灵动岛背景不透明度</div>
+                <div class="setting-desc">只调灵动岛背景底板的通透程度，实景示意图、小地图与文字始终 100% 清晰不透明</div>
+              </div>
+              <div class="slider-ctrl">
+                <input type="range" id="hudAlphaRange" min="55" max="100" step="5" value="100"
+                       oninput="previewHudTuning()" onchange="commitHudAlpha(this.value)" />
+                <span class="slider-val" id="hudAlphaVal">100%</span>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">沿街路线规划</div>
+                <div class="setting-desc">开启后自动串起顺路多站并沿主街指路；关闭则只按直线就近指引</div>
+              </div>
+              <button class="switch on" id="routeSwitch" onclick="toggleBoolSetting('set_route_enabled', 'routeEnabled', this)"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">优先指引珍藏宝箱</div>
+                <div class="setting-desc">同等距离下优先把路线排向高价值珍藏宝箱</div>
+              </div>
+              <button class="switch" id="preciousSwitch" onclick="toggleBoolSetting('set_prefer_precious', 'preferPrecious', this)"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">跨街区区域播报</div>
+                <div class="setting-desc">进入新街区时在灵动岛短暂提示当前街区剩余未确认宝箱与任务数</div>
+              </div>
+              <button class="switch on" id="regionSwitch" onclick="toggleBoolSetting('toggle_region', 'regionEnabled', this)"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">宝箱自动探查与消点</div>
+                <div class="setting-desc">关闭后停止小地图空箱检测与开箱识别，仅保留任务与非宝箱探索指引</div>
+              </div>
+              <button class="switch on" id="chestsSwitch" onclick="toggleBoolSetting('toggle_chests', 'chestsEnabled', this)"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">游戏手柄控制（XInput）</div>
+                <div class="setting-desc">开启后支持手柄组合键在游戏内操作灵动岛与标记收集（改手柄键可用 --classic 进入旧设置页）</div>
+              </div>
+              <button class="switch on" id="gamepadSwitch" onclick="toggleBoolSetting('toggle_gamepad', 'gamepadEnabled', this)"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">2D 速度预测定位防抖 <span class="tag purple" style="margin-left:6px">第二批</span></div>
+                <div class="setting-desc">快速转身或图标短暂遮挡时缩小搜索框防丢点（绝不用于自动消箱判定）</div>
+              </div>
+              <button class="switch on" id="motionSwitch" onclick="toggleMotionPredict(this)"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">文字识别引擎（OCR）</div>
+                <div class="setting-desc" id="ocrEngineDesc">当前优先 Windows 识别，不可用时自动无缝回退内置 ONNX</div>
+              </div>
+              <div class="segment" id="ocrSegment">
+                <button class="active" data-ocr="Windows" onclick="setOcrEngine('Windows', this)">Windows 优先</button>
+                <button data-ocr="ONNX" onclick="setOcrEngine('ONNX', this)">内置 ONNX</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="setting-name">地图包与版本更新 <span class="tag blue" style="margin-left:6px">仅手动触发</span></div>
+                <div class="setting-desc" id="updateDesc">点「更新地图包」可拖入新版 Web.zip（需自行去原项目发布页下载，本工具与地图作者无合作关系）；平时绝不后台联网</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn sm" onclick="updateMapAction()">更新地图包</button>
+                <button class="btn sm" onclick="openDataFolder()">数据文件夹</button>
+                <button class="btn sm accent" id="updateBtn" onclick="checkUpdateAction()">检查新版</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">快捷键设置（键盘 / 鼠标一键录制，手柄同步展示）</div>
+              <button class="btn sm" onclick="resetKeysAction()">恢复默认键鼠</button>
+            </div>
+            <div class="bind-table" id="bindingsTable"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ===== 3 步交互式新手指引 ===== -->
+    <div class="modal-backdrop" id="guideModal">
+      <div class="guide-modal">
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div class="step-dots" id="stepDots">
+            <span class="active"></span><span></span><span></span>
+          </div>
+          <button class="btn ghost sm" onclick="closeGuide()">跳过指引</button>
+        </div>
+
+        <div id="guideBody"></div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+          <button class="btn sm" id="guidePrev" onclick="moveGuide(-1)" style="visibility:hidden">上一步</button>
+          <button class="btn primary" id="guideNext" onclick="moveGuide(1)">下一步</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+  const urlParams = new URLSearchParams(window.location.search);
+  const apiToken = urlParams.get('token') || '';
+  const liveBackend = Boolean(apiToken && window.location.protocol.startsWith('http'));
+  if (liveBackend) {
+    document.body.classList.add('app-mode');
+    try { history.replaceState(null, '', window.location.pathname); } catch {}
+  }
+
+  const state = {
+    version: '0.3.0',
+    theme: 'dark',
+    live: false,
+    status: '手动地图',
+    guideDone: false,
+    displayMode: '精简',
+    motionPredict: true,
+    routeEnabled: true,
+    preferPrecious: false,
+    regionEnabled: true,
+    chestsEnabled: true,
+    gamepadEnabled: true,
+    hudLock: false,
+    hudScale: 1.0,
+    hudAlpha: 1.0,
+    islandPosition: 'default',
+    ocrPreferred: 'Windows',
+    ocrEngine: 'Windows',
+    ocrStats: {},
+    hdr: false,
+    totalSpots: 1422,
+    totalChests: 520,
+    doneCount: 184,
+    inferredCount: 14,
+    deferredCount: 5,
+    backupsCount: 10,
+    target: { name: '精工宝箱', area: '旧港钟楼南侧', distance: '沿街 36 米', x: 2418, y: 1304, tip: '' },
+    view: 'radar',
+    islandMode: 'normal',
+    guideStep: 0,
+    guideDevice: '键鼠',
+    activeProfile: '主号',
+    profiles: [
+      { id: '主号', active: true, done: 184, updated: '当前使用', note: '默认本地进度' },
+      { id: '小号', active: false, done: 42, updated: '昨天 22:10', note: '纯收集探索档' },
+      { id: '测试档', active: false, done: 9, updated: '12-24 18:05', note: '路线验证专用' }
+    ],
+    groups: {
+      '宝箱与解谜': ['基础', '精工', '珍藏', '节庆箱', '保险箱', '解谜', '密码箱'],
+      '采集材料': ['槲寄生', '液银', '小罐螺', '白砂', '电激核心', '花束'],
+      '街区任务': ['差事', '轶闻', '流言'],
+      '街头收集': ['包裹', '邮筒', '藏品', '木箱', '食物'],
+      '战斗挑战': ['强敌', '清剿', '委托', '危机', '噩梦', '悬赏'],
+      '城市探索': ['纵向水道', '重启水道', '环流水道', '思维图钉', '地标']
+    },
+    presets: {
+      '寻宝': { group: '宝箱与解谜', items: ['基础', '精工', '珍藏', '节庆箱', '保险箱', '解谜', '密码箱'] },
+      '采集': { group: '采集材料', items: ['槲寄生', '液银', '小罐螺', '白砂', '电激核心', '花束'] },
+      '任务': { group: '街区任务', items: ['差事', '轶闻', '流言'] }
+    },
+    currentGroup: '宝箱与解谜',
+    selected: new Set(['基础', '精工', '珍藏']),
+    respawns: [
+      { id: -1, name: '槲寄生 · 旧港花坛 #12', color: '#30d158', remaining: 1340 },
+      { id: -2, name: '液银 · 钟楼排水口 #07', color: '#64b5ff', remaining: 425 },
+      { id: -3, name: '白砂 · 东区高架 #03', color: '#bf5af2', remaining: 0 }
+    ],
+    recordTab: '自动',
+    records: {
+      '自动': [
+        { num: 1042, id: 'CH-1042', name: '精工宝箱 · 钟楼北檐', tag: '开箱奖励', time: '19:40' },
+        { num: 1039, id: 'CH-1039', name: '基础宝箱 · 石拱桥底', tag: '空位确认', time: '19:34' },
+        { num: 211, id: 'ST-0211', name: '街头邮筒 · 报刊亭旁', tag: '互动文字', time: '19:27' }
+      ],
+      '疑似': [
+        { num: 988, id: 'CH-0988', name: '基础宝箱 · 货仓二楼', tag: '小地图无图标', time: '19:18' }
+      ],
+      '延后': [
+        { num: 1102, id: 'CH-1102', name: '基础宝箱 · 街角巷口', tag: '顺路跳过空位', time: '19:38' }
+      ]
+    },
+    shortcuts: {
+      '键鼠': [
+        { label: '菜单 / 回游戏', key: 'F8' },
+        { label: '查看攻略', key: 'F10' },
+        { label: '标记当前目标', key: 'F9' }
+      ],
+      '手柄': [
+        { label: '菜单 / 回游戏', key: 'LB + RB + Y' },
+        { label: '查看攻略', key: 'LB + RB + ↑' },
+        { label: '标记当前目标', key: 'LB + RB + A' }
+      ]
+    },
+    bindingsDetail: [
+      { action: 'menu', label: '菜单 / 回游戏', keyboard: 'F8', mouse: '未绑定', gamepad: '未绑定' },
+      { action: 'map', label: '小地图', keyboard: 'F7', mouse: '未绑定', gamepad: 'LB + RB + X' },
+      { action: 'detail', label: '查看攻略', keyboard: 'F10', mouse: '未绑定', gamepad: 'LB + RB + ↑' },
+      { action: 'mark', label: '标记当前目标', keyboard: 'F9', mouse: '未绑定', gamepad: 'LB + RB + A' },
+      { action: 'skip', label: '换一个目标', keyboard: 'F11', mouse: '未绑定', gamepad: 'LB + RB + Y' },
+      { action: 'undo', label: '撤销上次记录', keyboard: 'Ctrl+F9', mouse: '未绑定', gamepad: 'LB + RB + B' },
+      { action: 'view', label: '切换显示', keyboard: 'Alt+H', mouse: '未绑定', gamepad: 'LB + RB + ↓' },
+      { action: 'recover', label: '补记刚才宝箱', keyboard: '未绑定', mouse: '未绑定', gamepad: '未绑定' }
+    ]
+  };
+
+  const titles = {
+    radar: ['总览与雷达', '纯本机识图 · 零内存侵入'],
+    map: ['交互大地图', '滚轮缩放 · 左键点位看实景 · 右键设离线起点'],
+    quests: ['任务簿', '差事 / 轶闻 / 流言步骤攻略与前置跟踪'],
+    targets: ['筛选与路线', '34 类点位自动记忆，支持短码分享路线'],
+    records: ['记录与存档', '多账号本地切换 · 10 份自动滚动备份'],
+    settings: ['灵动岛与设置', '自定义游戏内透明悬浮窗、快捷键与识别引擎']
+  };
+
+  function escHtml(v) {
+    return String(v ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+  }
+
+  async function apiGet(path) {
+    const res = await fetch(path, { headers: { 'X-Radar-Token': apiToken } });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '请求失败');
+    return data;
+  }
+
+  async function apiAction(action, payload = {}) {
+    const res = await fetch('/api/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Radar-Token': apiToken },
+      body: JSON.stringify({ action, payload })
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '操作失败');
+    if (data.state) applyBackendState(data.state);
+    if (data.message) showToast(data.message);
+    return data;
+  }
+
+  function applyBackendState(s, firstLoad = false) {
+    state.version = s.version || state.version;
+    state.theme = s.theme || 'dark';
+    state.live = Boolean(s.live);
+    state.hasGame = Boolean(s.has_game);
+    state.status = s.status || '手动地图';
+    state.guideDone = Boolean(s.guide_done);
+    state.displayMode = s.display_mode || '精简';
+    state.motionPredict = s.motion_predict !== false;
+    state.routeEnabled = s.route_enabled !== false;
+    state.preferPrecious = Boolean(s.prefer_precious);
+    state.regionEnabled = s.region_enabled !== false;
+    state.chestsEnabled = s.chests_enabled !== false;
+    state.gamepadEnabled = s.gamepad_enabled !== false;
+    state.hudLock = Boolean(s.hud_lock);
+    state.hudScale = typeof s.hud_scale === 'number' ? s.hud_scale : 1.0;
+    state.hudAlpha = typeof s.hud_alpha === 'number' ? s.hud_alpha : 1.0;
+    state.islandPosition = s.island_position || 'default';
+    state.ocrPreferred = s.ocr_preferred || 'Windows';
+    state.ocrEngine = s.ocr_engine || state.ocrPreferred;
+    state.ocrStats = s.ocr_stats || {};
+    state.hdr = s.hdr;
+    state.totalSpots = s.total_spots || 0;
+    state.totalChests = s.total_chests || 1;
+    state.doneCount = s.done_count || 0;
+    state.inferredCount = s.inferred_count || 0;
+    state.deferredCount = s.deferred_count || 0;
+    state.backupsCount = s.backups_count || 0;
+    state.target = s.target || null;
+    if (s.groups && Object.keys(s.groups).length) {
+      state.groups = s.groups;
+      if (!state.groups[state.currentGroup]) state.currentGroup = Object.keys(state.groups)[0];
+    }
+    if (s.presets) state.presets = s.presets;
+    if (Array.isArray(s.selected)) state.selected = new Set(s.selected);
+    if (Array.isArray(s.respawns)) state.respawns = s.respawns;
+    if (Array.isArray(s.profiles)) state.profiles = s.profiles;
+    if (s.active_profile) state.activeProfile = s.active_profile;
+    if (s.records) state.records = s.records;
+    if (s.shortcuts) state.shortcuts = s.shortcuts;
+    if (Array.isArray(s.bindings_detail)) state.bindingsDetail = s.bindings_detail;
+
+    syncAllUI();
+    if (firstLoad && !state.guideDone) openGuide();
+  }
+
+  function syncThemeUI() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+    const label = state.theme === 'dark' ? '切换浅色磨砂' : '切换深色磨砂';
+    document.getElementById('themeBtn').textContent = label;
+    document.getElementById('sideThemeText').textContent = state.theme === 'dark' ? '切换浅色主题' : '切换深色主题';
+  }
+
+  function syncAllUI() {
+    syncThemeUI();
+    document.getElementById('brandVer').textContent = `白银之城 · v${state.version}`;
+
+    const btn = document.getElementById('liveMainBtn');
+    const retBtn = document.getElementById('returnGameBtn');
+    const pulse = document.getElementById('livePulse');
+    const lbl = document.getElementById('liveLabel');
+    if (retBtn) retBtn.style.display = (state.live && state.hasGame) ? 'inline-flex' : 'none';
+    if (state.live) {
+      btn.textContent = '停止实时识别';
+      btn.className = 'btn danger';
+      pulse.classList.add('on');
+      lbl.textContent = state.status || '识别运行中';
+    } else {
+      btn.textContent = '开启实时识别';
+      btn.className = 'btn primary';
+      pulse.classList.remove('on');
+      lbl.textContent = '离线待命';
+    }
+
+    const st = state.ocrStats || {};
+    const avgMs = st.frames ? Math.round((st.ms_total || 0) / Math.max(1, st.frames)) : 0;
+    const skipPct = st.regions ? Math.round((st.skipped || 0) / st.regions * 100) : 0;
+    document.getElementById('liveOcr').textContent = avgMs ? `${state.ocrEngine} ${avgMs}ms` : `${state.ocrEngine} 就绪`;
+    document.getElementById('ocrStatusTag').textContent = skipPct
+      ? `● ${state.ocrEngine} OCR（帧差跳过 ${skipPct}%）`
+      : `● ${state.ocrEngine} OCR 就绪`;
+    document.getElementById('ocrEngineDesc').textContent =
+      `当前优先 ${state.ocrPreferred} 识别${skipPct ? `（帧差跳过率 ${skipPct}%）` : ''}，不可用时自动无缝回退`;
+
+    document.getElementById('mapStatusTag').textContent = `● 地图包就绪（${state.totalSpots} 点）`;
+    const hdrEl = document.getElementById('hdrChip');
+    if (state.hdr === true) {
+      hdrEl.className = 'tag amber';
+      hdrEl.textContent = '● 检测到 Windows HDR（已开启灰度补偿）';
+    } else if (state.hdr === false) {
+      hdrEl.className = 'tag';
+      hdrEl.textContent = '● HDR 已关闭';
+    } else {
+      hdrEl.className = 'tag';
+      hdrEl.textContent = '● 显示器状态正常';
+    }
+
+    document.getElementById('heroProfileTag').textContent = '存档：' + state.activeProfile;
+    if (state.target) {
+      const areaPart = state.target.area ? ` · ${state.target.area}` : '';
+      document.getElementById('heroTargetTitle').textContent = `${state.target.name}${areaPart}`;
+      document.getElementById('heroDistTag').textContent = state.target.distance;
+      document.getElementById('heroCoord').innerHTML = `坐标 <span class="num">${state.target.x}, ${state.target.y}</span>`;
+    } else {
+      document.getElementById('heroTargetTitle').textContent = state.live ? '等待游戏小地图定位…' : '点击右上角「开启实时识别」开始寻宝';
+      document.getElementById('heroDistTag').textContent = state.status || '待命';
+      document.getElementById('heroCoord').textContent = '进街道后自动显示最近目标与坐标';
+    }
+
+    document.getElementById('navDoneCount').textContent = state.doneCount;
+    document.getElementById('statDone').innerHTML = `${state.doneCount} <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ ${state.totalChests}</span>`;
+    document.getElementById('statDoneBar').style.width = Math.min(100, (state.doneCount / Math.max(1, state.totalChests) * 100)).toFixed(1) + '%';
+    const skipTotal = state.inferredCount + state.deferredCount;
+    document.getElementById('statSkip').innerHTML = `${skipTotal} <span style="font-size:12px;font-weight:500;color:var(--text-3)">可随时找回</span>`;
+    document.getElementById('statSkipBar').style.width = Math.min(100, skipTotal * 4) + '%';
+    document.getElementById('statBackup').innerHTML = `${state.backupsCount} <span style="font-size:12px;font-weight:500;color:var(--text-3)">份滚动快照</span>`;
+    document.getElementById('statBackupBar').style.width = Math.min(100, state.backupsCount * 10) + '%';
+
+    document.getElementById('motionSwitch').classList.toggle('on', state.motionPredict);
+    const setSw = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('on', Boolean(on)); };
+    setSw('routeSwitch', state.routeEnabled);
+    setSw('preciousSwitch', state.preferPrecious);
+    setSw('regionSwitch', state.regionEnabled);
+    setSw('chestsSwitch', state.chestsEnabled);
+    setSw('gamepadSwitch', state.gamepadEnabled);
+    setSw('hudLockSwitch', state.hudLock);
+    const scalePct = Math.round((state.hudScale || 1.0) * 100);
+    const alphaPct = Math.round((state.hudAlpha || 1.0) * 100);
+    const scaleEl = document.getElementById('hudScaleRange');
+    const alphaEl = document.getElementById('hudAlphaRange');
+    if (scaleEl) scaleEl.value = String(scalePct);
+    if (alphaEl) alphaEl.value = String(alphaPct);
+    const scaleVal = document.getElementById('hudScaleVal');
+    const alphaVal = document.getElementById('hudAlphaVal');
+    if (scaleVal) scaleVal.textContent = scalePct + '%';
+    if (alphaVal) alphaVal.textContent = alphaPct + '%';
+    applyPreviewTuning(state.hudScale || 1.0, state.hudAlpha || 1.0);
+    document.querySelectorAll('#islandPosSegment button').forEach(b => b.classList.toggle('active', b.dataset.pos === state.islandPosition));
+    const posDesc = document.getElementById('islandPosDesc');
+    if (posDesc) {
+      posDesc.textContent = state.islandPosition === 'custom'
+        ? '当前处于手动拖动自定义位置，点击「默认（小地图旁）」可一键归位'
+        : '进游戏可直接拖到任意位置；拖歪了点右侧可一键归位';
+    }
+    document.querySelectorAll('#displaySegment button').forEach(b => b.classList.toggle('active', b.dataset.mode === state.displayMode));
+    document.querySelectorAll('#ocrSegment button').forEach(b => b.classList.toggle('active', b.dataset.ocr === state.ocrPreferred));
+
+    renderRespawns();
+    renderFilters();
+    renderProfiles();
+    renderRecords();
+    renderBindings();
+  }
+
+  /* ===== 导航切换（无闪烁 + 真实坐标弹簧指示器）===== */
+  function syncNavIndicator() {
+    const activeBtn = document.querySelector('.nav-item.active');
+    const ind = document.getElementById('navIndicator');
+    if (activeBtn && ind) {
+      ind.style.height = activeBtn.offsetHeight + 'px';
+      ind.style.transform = `translateY(${activeBtn.offsetTop}px)`;
+    }
+  }
+
+  function switchView(name) {
+    state.view = name;
+    document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.view === name));
+    syncNavIndicator();
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view-' + name).classList.add('active');
+    document.getElementById('pageTitle').textContent = titles[name][0];
+    document.getElementById('pageSub').textContent = titles[name][1];
+    if (name === 'map') { loadMapView(); requestAnimationFrame(drawMapCanvas); }
+    if (name === 'quests') loadQuestsView();
+  }
+  window.addEventListener('resize', syncNavIndicator);
+  document.getElementById('navList').addEventListener('click', e => {
+    const btn = e.target.closest('.nav-item');
+    if (btn) switchView(btn.dataset.view);
+  });
+
+  /* ===== 主题 & 实时开关 ===== */
+  function toggleTheme() {
+    const next = state.theme === 'dark' ? 'light' : 'dark';
+    if (liveBackend) {
+      apiAction('set_theme', { theme: next }).catch(err => showToast(err.message));
+      return;
+    }
+    state.theme = next;
+    syncThemeUI();
+  }
+
+  function toggleLive() {
+    if (liveBackend) {
+      if (!state.live && !confirm('开启实时识别将在本机读取游戏前台局部画面（绝不读内存、不模拟操作）。确定开启吗？')) return;
+      apiAction('toggle_live').catch(err => showToast(err.message));
+      return;
+    }
+    state.live = !state.live;
+    syncAllUI();
+    showToast(state.live ? '已开启实时识别 · 切回游戏即可显示灵动岛' : '已暂停实时识别');
+  }
+
+  /* ===== 采集物刷新倒计时 ===== */
+  function fmtSec(s) {
+    if (s <= 0) return '已刷新';
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return h > 0 ? `${h}时${String(m).padStart(2, '0')}分后刷新` : `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')} 后刷新`;
+  }
+
+  function renderRespawns() {
+    const el = document.getElementById('respawnList');
+    if (!state.respawns.length) {
+      el.innerHTML = '<div style="padding:14px;text-align:center;color:var(--text-3);font-size:12.5px">暂无冷却中的采集物</div>';
+      return;
+    }
+    el.innerHTML = state.respawns.slice(0, 5).map((item, i) => `
+      <div class="respawn-row">
+        <div class="respawn-info">
+          <span class="color-dot" style="background:${escHtml(item.color || '#85e0be')}"></span>
+          <span class="respawn-name" title="${escHtml(item.name)}">${escHtml(item.name)}</span>
+        </div>
+        <div class="respawn-ops">
+          <span class="tag ${item.remaining <= 0 ? 'mint' : 'amber'} num">${fmtSec(item.remaining)}</span>
+          ${item.remaining <= 0
+            ? `<button class="btn sm" onclick="collectRespawn(${i})">记已采</button>`
+            : `<button class="btn ghost sm" onclick="resetRespawn(${i})">重置</button>`}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function collectRespawn(i) {
+    const item = state.respawns[i];
+    if (liveBackend) {
+      apiAction('mark_respawn', { id: item.id }).catch(err => showToast(err.message));
+      return;
+    }
+    item.remaining = 1800;
+    renderRespawns();
+    showToast(`已记录采集「${item.name.split(' ')[0]}」`);
+  }
+  function resetRespawn(i) {
+    const item = state.respawns[i];
+    if (liveBackend) {
+      apiAction('reset_respawn', { id: item.id }).catch(err => showToast(err.message));
+      return;
+    }
+    item.remaining = 0;
+    renderRespawns();
+    showToast('已手动恢复为可采集状态');
+  }
+
+  setInterval(() => {
+    let changed = false;
+    state.respawns.forEach(r => { if (r.remaining > 0) { r.remaining -= 1; changed = true; } });
+    if (changed && state.view === 'radar') renderRespawns();
+  }, 1000);
+
+  /* ===== 筛选与路线 ===== */
+  function pushFilters() {
+    if (liveBackend && state.selected.size > 0) {
+      apiAction('set_filters', { selected: [...state.selected] }).catch(err => showToast(err.message));
+    } else {
+      renderFilters();
+    }
+  }
+
+  function renderFilters() {
+    const gNav = document.getElementById('groupNav');
+    gNav.innerHTML = Object.entries(state.groups).map(([name, items]) => {
+      const cnt = items.filter(x => state.selected.has(x)).length;
+      return `
+        <button class="group-btn ${name === state.currentGroup ? 'active' : ''}" onclick="setGroup('${name}')">
+          <span>${name}</span>
+          ${cnt ? `<span class="tag blue">${cnt}</span>` : ''}
+        </button>
+      `;
+    }).join('');
+
+    document.getElementById('currentGroupTitle').textContent = state.currentGroup;
+    const grid = document.getElementById('targetGrid');
+    const items = state.groups[state.currentGroup] || [];
+    grid.innerHTML = items.map(item => {
+      const sel = state.selected.has(item);
+      const label = ['基础', '精工', '珍藏'].includes(item) ? item + '宝箱' : item;
+      return `
+        <div class="target-chip ${sel ? 'selected' : ''}" onclick="toggleTarget('${item}')">
+          <span class="check-box">${sel ? '✓' : ''}</span>
+          <span>${label}</span>
+        </div>
+      `;
+    }).join('');
+
+    const count = state.selected.size;
+    document.getElementById('navFilterCount').textContent = count;
+    document.getElementById('selectedSummaryBadge').textContent = `已选 ${count} 类 · 自动保存`;
+    const list = [...state.selected];
+    document.getElementById('heroFilterSummary').textContent =
+      count === 0 ? '未选择目标' :
+      list.slice(0, 3).map(x => ['基础', '精工', '珍藏'].includes(x) ? x + '宝箱' : x).join('、') + (count > 3 ? ` 等 ${count} 类` : '');
+  }
+
+  function setGroup(g) { state.currentGroup = g; renderFilters(); }
+  function toggleTarget(t) {
+    if (state.selected.has(t)) {
+      if (liveBackend && state.selected.size === 1) { showToast('请至少保留一类目标'); return; }
+      state.selected.delete(t);
+    } else {
+      state.selected.add(t);
+    }
+    pushFilters();
+  }
+  function applyPreset(name) {
+    if (liveBackend) {
+      const p = state.presets[name];
+      if (p) state.currentGroup = p.group;
+      apiAction('apply_preset', { preset: name }).catch(err => showToast(err.message));
+      return;
+    }
+    const p = state.presets[name];
+    state.selected = new Set(p.items);
+    state.currentGroup = p.group;
+    renderFilters();
+    showToast(`已切换「${name}」预设（${p.items.length} 类目标）`);
+  }
+  function selectAllTargets() {
+    Object.values(state.groups).flat().forEach(x => state.selected.add(x));
+    pushFilters();
+  }
+  function clearAllTargets() {
+    if (liveBackend) { showToast('请至少保留一类，或直接点击快捷预设切换'); return; }
+    state.selected.clear();
+    renderFilters();
+  }
+  function keepOnlyCurrentGroup() {
+    state.selected = new Set(state.groups[state.currentGroup] || []);
+    pushFilters();
+  }
+
+  /* ===== 路线分享码 ===== */
+  async function generateShareCode() {
+    if (liveBackend) {
+      try {
+        const res = await apiAction('export_share');
+        const input = document.getElementById('shareCodeInput');
+        input.value = res.code || '';
+        navigator.clipboard?.writeText(input.value).catch(() => {});
+        showToast('路线分享码已生成并复制到剪贴板');
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+    const payload = JSON.stringify({ v: 1, sel: [...state.selected] });
+    const code = 'SP1-' + btoa(unescape(encodeURIComponent(payload))).replace(/=+$/, '');
+    document.getElementById('shareCodeInput').value = code;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    showToast('路线分享码已生成并复制到剪贴板');
+  }
+  async function importShareCode() {
+    const raw = prompt('请粘贴好友发来的 SP1- 分享码：', document.getElementById('shareCodeInput').value || '');
+    if (!raw) return;
+    if (liveBackend) {
+      apiAction('import_share', { code: raw }).catch(err => showToast(err.message));
+      return;
+    }
+    try {
+      const b64 = raw.trim().replace(/^SP1-/, '');
+      const data = JSON.parse(decodeURIComponent(escape(atob(b64))));
+      if (Array.isArray(data.sel) && data.sel.length) {
+        state.selected = new Set(data.sel);
+        renderFilters();
+        showToast(`已成功导入 ${data.sel.length} 类目标筛选`);
+      }
+    } catch {
+      showToast('分享码格式无效，请检查是否复制完整');
+    }
+  }
+
+  /* ===== 多存档与记录 ===== */
+  function renderProfiles() {
+    const grid = document.getElementById('profileGrid');
+    grid.innerHTML = state.profiles.map((p, idx) => {
+      const act = p.id === state.activeProfile;
+      return `
+        <div class="stat-box" style="cursor:pointer;${act ? 'border-color:var(--accent);background:var(--accent-soft)' : ''}" onclick="switchProfileByIndex(${idx})">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <strong style="font-size:14px">${escHtml(p.id)}</strong>
+            ${act ? '<span class="tag blue">当前</span>' : '<span class="tag">切换</span>'}
+          </div>
+          <div style="font-size:12px;color:var(--text-2)">${escHtml(p.note || '本地存档')}</div>
+          <div style="font-size:11.5px;color:var(--text-3);margin-top:2px" class="num">已收 ${Number(p.done) || 0} · ${escHtml(p.updated || '')}</div>
+        </div>
+      `;
+    }).join('');
+  }
+  function switchProfileByIndex(idx) {
+    const p = state.profiles[idx];
+    if (p) switchProfile(p.id);
+  }
+  function switchProfile(id) {
+    if (id === state.activeProfile) return;
+    if (liveBackend) {
+      apiAction('switch_profile', { name: id }).catch(err => showToast(err.message));
+      return;
+    }
+    state.activeProfile = id;
+    const p = state.profiles.find(x => x.id === id);
+    if (p) state.doneCount = p.done;
+    syncAllUI();
+    showToast(`已切换至本地存档「${id}」`);
+  }
+  function createProfile() {
+    const name = prompt('输入新存档名称（如：小号）：');
+    if (!name || !name.trim()) return;
+    const note = prompt('可选备注（留空直接确定）：', '') || '';
+    if (liveBackend) {
+      apiAction('create_profile', { name: name.trim(), note }).catch(err => showToast(err.message));
+      return;
+    }
+    state.profiles.push({ id: name.trim(), done: 0, updated: '刚刚创建', note: note || '新建本地存档' });
+    switchProfile(name.trim());
+  }
+
+  function renderRecords() {
+    const rows = state.records[state.recordTab] || [];
+    document.getElementById('recordsList').innerHTML = rows.map((r, idx) => `
+      <div class="list-row">
+        <div style="min-width:0">
+          <div style="font-size:13.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(r.name)}</div>
+          <div style="font-size:11.5px;color:var(--text-3);margin-top:2px" class="num">${escHtml(r.id)} · ${escHtml(r.time)}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+          <span class="tag ${state.recordTab === '自动' ? 'mint' : state.recordTab === '疑似' ? 'amber' : 'blue'}">${escHtml(r.tag)}</span>
+          <button class="btn ghost sm" onclick="restoreRecord('${state.recordTab}', ${idx})">撤销恢复</button>
+        </div>
+      </div>
+    `).join('') || '<div style="padding:20px;text-align:center;color:var(--text-3);font-size:13px">暂无记录</div>';
+
+    document.getElementById('recentRecords').innerHTML = (state.records['自动'] || []).slice(0, 3).map((r, idx) => `
+      <div class="list-row" style="padding:9px 8px">
+        <div style="min-width:0">
+          <div style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(r.name)}</div>
+          <div style="font-size:11px;color:var(--text-3)" class="num">${escHtml(r.tag)} · ${escHtml(r.time)}</div>
+        </div>
+        <button class="btn ghost sm" onclick="restoreRecord('自动', ${idx})">撤销</button>
+      </div>
+    `).join('') || '<div style="padding:14px;text-align:center;color:var(--text-3);font-size:12.5px">暂未产生自动消点记录</div>';
+  }
+  function setRecordTab(tab, el) {
+    state.recordTab = tab;
+    el.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+    renderRecords();
+  }
+  function restoreRecord(tab, idx) {
+    const item = (state.records[tab] || [])[idx];
+    if (!item) return;
+    if (liveBackend) {
+      apiAction('restore_item', { num: item.num, kind: tab }).catch(err => showToast(err.message));
+      return;
+    }
+    state.records[tab].splice(idx, 1);
+    renderRecords();
+    showToast(`已恢复显示「${item.name}」`);
+  }
+  function clearDeferredAction() {
+    if (liveBackend) {
+      apiAction('clear_deferred').catch(err => showToast(err.message));
+      return;
+    }
+    state.records['延后'] = [];
+    renderRecords();
+    showToast('已清空路过延后队列');
+  }
+  async function exportDiagnosisAction() {
+    if (liveBackend) {
+      try {
+        const res = await apiAction('export_diagnosis');
+        if (res.text) navigator.clipboard?.writeText(res.text).catch(() => {});
+        showToast('已导出 diagnosis_summary.txt 并复制到剪贴板');
+      } catch (err) {
+        showToast(err.message);
+      }
+      return;
+    }
+    showToast('已导出脱敏诊断摘要 diagnosis_summary.txt 并复制到剪贴板');
+  }
+
+  /* ===== 灵动岛互动实验室 & 设置 ===== */
+  let islandPopTimer = null;
+  function setIslandMode(mode) {
+    const prev = state.islandMode;
+    state.islandMode = mode;
+    const el = document.getElementById('dynIsland');
+    const arrow = document.getElementById('islandArrow');
+    const textWrap = el.querySelector('.island-head-text');
+    const title = document.getElementById('islandTitle');
+    const dist = document.getElementById('islandDist');
+    const cls = mode === 'normal' ? '' : mode === 'toast' ? ' toast-mode' : mode === 'near' ? ' near-mode' : ' ' + mode;
+    el.className = 'dyn-island' + cls;
+    if (prev && prev !== mode && (mode === 'toast' || mode === 'near' || mode === 'normal')) {
+      void el.offsetWidth;
+      el.classList.add('popping');
+      clearTimeout(islandPopTimer);
+      islandPopTimer = setTimeout(() => el.classList.remove('popping'), 440);
+    }
+    const applyContent = () => {
+      arrow.classList.remove('ok', 'near');
+      if (mode === 'toast') {
+        arrow.classList.add('ok');
+        arrow.style.transform = 'rotate(0deg)';
+        arrow.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
+        title.textContent = '已自动记录 · 精工宝箱';
+        dist.textContent = '+1';
+        dist.style.color = '#7ae598';
+      } else if (mode === 'near') {
+        arrow.classList.add('near');
+        arrow.style.transform = 'rotate(0deg)';
+        arrow.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="7" stroke="#30d158" stroke-width="2"/><circle cx="12" cy="12" r="3.4" fill="#7ae598"/><circle cx="12" cy="12" r="1.4" fill="#ffffff"/></svg>';
+        title.textContent = state.target ? `${state.target.area || '当前区域'} · ${state.target.name}` : '旧港区 · 精工宝箱';
+        dist.textContent = '就在眼前';
+        dist.style.color = '#7ae598';
+      } else {
+        arrow.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 3.5L18.5 19.5L12 16L5.5 19.5L12 3.5Z" fill="#f4d38c"/></svg>';
+        arrow.style.transform = mode === 'expanded' ? 'rotate(28deg)' : 'rotate(0deg)';
+        title.textContent = state.target ? `${state.target.area || '当前区域'} · ${state.target.name}` : '旧港区 · 精工宝箱';
+        dist.textContent = state.target ? state.target.distance : '沿街 36米';
+        dist.style.color = '#f4d38c';
+      }
+      if (textWrap) textWrap.classList.remove('switching');
+    };
+    if (prev && prev !== mode && textWrap && mode !== 'compact') {
+      textWrap.classList.add('switching');
+      setTimeout(applyContent, 70);
+    } else {
+      applyContent();
+    }
+  }
+  function cycleIslandState() {
+    const order = ['normal', 'near', 'expanded', 'toast', 'compact'];
+    setIslandMode(order[(order.indexOf(state.islandMode) + 1) % order.length]);
+  }
+  function setDisplayStyle(mode, btn) {
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    setIslandMode(mode === '仅箭头' ? 'compact' : mode === '完整面板' ? 'expanded' : 'normal');
+    if (liveBackend) {
+      apiAction('set_display_mode', { mode }).catch(err => showToast(err.message));
+    }
+  }
+  function toggleMotionPredict(el) {
+    const next = !el.classList.contains('on');
+    el.classList.toggle('on', next);
+    if (liveBackend) {
+      apiAction('set_motion_predict', { enabled: next }).catch(err => showToast(err.message));
+      return;
+    }
+    showToast(`2D 速度预测防抖已${next ? '开启' : '关闭'}`);
+  }
+  function toggleBoolSetting(action, stateKey, el) {
+    const next = !el.classList.contains('on');
+    el.classList.toggle('on', next);
+    state[stateKey] = next;
+    if (liveBackend) {
+      apiAction(action, { enabled: next }).catch(err => showToast(err.message));
+      return;
+    }
+    showToast('设置已更新');
+  }
+  function applyPreviewTuning(scale, alpha) {
+    const el = document.getElementById('dynIsland');
+    if (!el) return;
+    const sc = Math.max(0.8, Math.min(1.25, scale));
+    const al = Math.max(0.55, Math.min(1.0, alpha));
+    el.style.zoom = String(sc);
+    el.style.opacity = '1';
+    // 只调节外壳底板透明度，确保地图示意图与文字始终 100% 实色清晰
+    el.style.background = `linear-gradient(180deg, rgba(18, 20, 26, ${(0.94 * al).toFixed(3)}), rgba(10, 12, 18, ${(0.96 * al).toFixed(3)}))`;
+  }
+  function previewHudTuning() {
+    const sc = Number(document.getElementById('hudScaleRange').value) / 100;
+    const al = Number(document.getElementById('hudAlphaRange').value) / 100;
+    document.getElementById('hudScaleVal').textContent = Math.round(sc * 100) + '%';
+    document.getElementById('hudAlphaVal').textContent = Math.round(al * 100) + '%';
+    applyPreviewTuning(sc, al);
+  }
+  function commitHudScale(pct) {
+    const sc = Math.max(0.8, Math.min(1.3, Number(pct) / 100));
+    state.hudScale = sc;
+    applyPreviewTuning(sc, state.hudAlpha || 1.0);
+    if (liveBackend) {
+      apiAction('set_hud_scale', { scale: sc }).catch(err => showToast(err.message));
+      return;
+    }
+    showToast(`灵动岛缩放已设为 ${Math.round(sc * 100)}%`);
+  }
+  function commitHudAlpha(pct) {
+    const al = Math.max(0.55, Math.min(1.0, Number(pct) / 100));
+    state.hudAlpha = al;
+    applyPreviewTuning(state.hudScale || 1.0, al);
+    if (liveBackend) {
+      apiAction('set_hud_alpha', { alpha: al }).catch(err => showToast(err.message));
+      return;
+    }
+    showToast(`灵动岛不透明度已设为 ${Math.round(al * 100)}%`);
+  }
+  function previewRealIsland() {
+    if (liveBackend) {
+      apiAction('preview_island').catch(err => showToast(err.message));
+      return;
+    }
+    showToast('连接桌面程序后即可在屏幕上实机试弹 3 秒真灵动岛');
+  }
+  function setIslandPosition(pos, btn) {
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.islandPosition = pos;
+    if (liveBackend) {
+      apiAction('set_island_position', { position: pos }).catch(err => showToast(err.message));
+      return;
+    }
+    showToast(pos === 'left' ? '已设为左侧竖栏' : '已归位至小地图旁默认位置');
+  }
+  function setOcrEngine(eng, btn) {
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    if (liveBackend) {
+      apiAction('set_ocr', { engine: eng }).catch(err => showToast(err.message));
+      return;
+    }
+    state.ocrPreferred = state.ocrEngine = eng;
+    syncAllUI();
+    showToast(`已切换为 ${eng} 优先识别`);
+  }
+  async function checkUpdateAction() {
+    const btn = document.getElementById('updateBtn');
+    const desc = document.getElementById('updateDesc');
+    btn.textContent = '检查中…';
+    if (liveBackend) {
+      try {
+        const res = await apiAction('check_update');
+        const u = res.update || {};
+        if (u.ok && u.has_update) {
+          btn.textContent = `发现 v${u.latest}`;
+          desc.innerHTML = `检测到新版本 <strong>v${u.latest}</strong> · <a href="#" onclick="openReleaseUrl('${u.url}');return false" style="color:var(--accent-text)">GitHub 下载</a> / <a href="#" onclick="openReleaseUrl('${u.mirror_url}');return false" style="color:var(--accent-text)">国内镜像</a>`;
+          showToast(`发现新版本 v${u.latest}`);
+        } else if (u.ok) {
+          btn.textContent = '已是最新';
+          desc.textContent = `当前 v${u.current} 已是最新正式版（GitHub 最新：v${u.latest}）`;
+          showToast('当前已是最新版本');
+        } else {
+          btn.textContent = '重试检查';
+          desc.innerHTML = `${escHtml(u.error)} · <a href="#" onclick="openReleaseUrl('${escHtml(u.mirror_url)}');return false" style="color:var(--accent-text)">打开镜像页</a>`;
+          showToast('直连 GitHub 超时，可点击镜像页查看');
+        }
+      } catch (err) {
+        btn.textContent = '检查新版';
+        showToast(err.message);
+      }
+      return;
+    }
+    setTimeout(() => {
+      btn.textContent = '已是最新';
+      showToast('当前已是最新版本（演示模式）');
+      setTimeout(() => btn.textContent = '检查新版', 2500);
+    }, 600);
+  }
+  function openReleaseUrl(url) {
+    if (liveBackend) apiAction('open_url', { url }).catch(err => showToast(err.message));
+    else window.open(url, '_blank');
+  }
+  function openDataFolder() {
+    if (liveBackend) apiAction('open_data').catch(err => showToast(err.message));
+    else showToast('正式运行后将直接打开本机数据文件夹');
+  }
+  function returnGameAction() {
+    if (liveBackend) apiAction('return_game').catch(err => showToast(err.message));
+    else showToast('正式运行后将一键切回游戏窗口');
+  }
+  function importProgressAction() {
+    if (liveBackend) apiAction('import_progress').catch(err => showToast(err.message));
+    else showToast('正式运行后将弹出系统文件选择框导入 Gucia JSON');
+  }
+  function exportProgressAction() {
+    if (liveBackend) apiAction('export_progress').catch(err => showToast(err.message));
+    else showToast('正式运行后将弹出保存框导出已确认进度 JSON');
+  }
+  function updateMapAction() {
+    if (liveBackend) apiAction('update_map').catch(err => showToast(err.message));
+    else showToast('正式运行后将弹出地图包导入向导');
+  }
+
+  /* ===== 交互大地图（Canvas GPU 缩放拖拽 + 实景图详情 + 右键设起点）===== */
+  const mapState = {
+    img: null,
+    imgLoaded: false,
+    underground: false,
+    showDone: false,
+    data: { width: 3072, height: 2048, fix: null, route: [], points: [] },
+    cam: { x: 1536, y: 1024, zoom: 0.32 },
+    selectedId: null,
+    dragging: false,
+    moved: false,
+    lastMouse: { x: 0, y: 0 }
+  };
+
+  async function loadMapView() {
+    if (!liveBackend) {
+      drawMapCanvas();
+      return;
+    }
+    if (!mapState.img) {
+      const img = new Image();
+      img.onload = () => { mapState.imgLoaded = true; drawMapCanvas(); };
+      img.src = `/api/map.jpg?token=${encodeURIComponent(apiToken)}`;
+      mapState.img = img;
+    }
+    try {
+      const res = await apiGet(`/api/map-data?under=${mapState.underground ? 1 : 0}`);
+      mapState.data = res.map;
+      if (mapState.data.fix && !mapState.moved) {
+        mapState.cam.x = mapState.data.fix.x;
+        mapState.cam.y = mapState.data.fix.y;
+      }
+      drawMapCanvas();
+      if (mapState.selectedId !== null) renderMapDetail(mapState.selectedId);
+    } catch (err) {
+      showToast('加载大地图失败：' + err.message);
+    }
+  }
+
+  function setMapLayer(under, btn) {
+    mapState.underground = under;
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    if (liveBackend) apiAction('toggle_layer', { underground: under }).then(() => loadMapView()).catch(err => showToast(err.message));
+    else drawMapCanvas();
+  }
+  function toggleShowDoneOnMap() {
+    mapState.showDone = !mapState.showDone;
+    document.getElementById('toggleDoneMapBtn').textContent = `显示已收：${mapState.showDone ? '开' : '关'}`;
+    drawMapCanvas();
+  }
+  function resetMapCamera() {
+    mapState.cam = { x: mapState.data.width / 2, y: mapState.data.height / 2, zoom: 0.28 };
+    drawMapCanvas();
+  }
+  function screenshotLocateAction() {
+    if (liveBackend) apiAction('screenshot_locate').then(() => loadMapView()).catch(err => showToast(err.message));
+    else showToast('正式运行后可选择游戏截图或小地图图片自动定位');
+  }
+
+  function mapToScreen(mx, my, w, h) {
+    return [
+      (mx - mapState.cam.x) * mapState.cam.zoom + w / 2,
+      (my - mapState.cam.y) * mapState.cam.zoom + h / 2
+    ];
+  }
+  function screenToMap(sx, sy, w, h) {
+    return [
+      (sx - w / 2) / mapState.cam.zoom + mapState.cam.x,
+      (sy - h / 2) / mapState.cam.zoom + mapState.cam.y
+    ];
+  }
+
+  function drawMapCanvas() {
+    const cv = document.getElementById('mapCanvas');
+    if (!cv) return;
+    const rect = cv.parentElement.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(rect.width * dpr) || cv.height !== Math.round(rect.height * dpr)) {
+      cv.width = Math.round(rect.width * dpr);
+      cv.height = Math.round(rect.height * dpr);
+    }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width, h = rect.height;
+    ctx.fillStyle = '#0d1016';
+    ctx.fillRect(0, 0, w, h);
+
+    const [ox, oy] = mapToScreen(0, 0, w, h);
+    const dw = mapState.data.width * mapState.cam.zoom;
+    const dh = mapState.data.height * mapState.cam.zoom;
+    if (mapState.imgLoaded && mapState.img) {
+      ctx.globalAlpha = mapState.underground ? 0.45 : 0.92;
+      ctx.drawImage(mapState.img, ox, oy, dw, dh);
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      for (let gx = 0; gx < w; gx += 32) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
+      for (let gy = 0; gy < h; gy += 32) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+    }
+
+    // 绘制当前追踪/选中任务的查找范围多边形
+    if (Array.isArray(mapState.data.quest_zones) && mapState.data.quest_zones.length) {
+      ctx.save();
+      for (const z of mapState.data.quest_zones) {
+        if (!z.points || z.points.length < 3) continue;
+        ctx.beginPath();
+        z.points.forEach(([qx, qy], idx) => {
+          const [sx, sy] = mapToScreen(qx, qy, w, h);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(223, 190, 126, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = '#dfbe7e';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 绘制机关 <-> 精工箱紫色配对连线
+    if (Array.isArray(mapState.data.pair_links) && mapState.data.pair_links.length) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(228, 171, 255, 0.85)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      for (const [ax, ay, bx, by] of mapState.data.pair_links) {
+        const [sx1, sy1] = mapToScreen(ax, ay, w, h);
+        const [sx2, sy2] = mapToScreen(bx, by, w, h);
+        ctx.beginPath();
+        ctx.moveTo(sx1, sy1);
+        ctx.lineTo(sx2, sy2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 绘制规划路线
+    if (mapState.data.route && mapState.data.route.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = '#dfbe7e';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      mapState.data.route.forEach(([rx, ry], idx) => {
+        const [sx, sy] = mapToScreen(rx, ry, w, h);
+        if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 绘制点位
+    const pts = mapState.data.points || [];
+    for (const pt of pts) {
+      if ((pt.done || pt.inferred || pt.cooldown) && !mapState.showDone && pt.id !== mapState.selectedId) continue;
+      const [sx, sy] = mapToScreen(pt.x, pt.y, w, h);
+      if (sx < -16 || sy < -16 || sx > w + 16 || sy > h + 16) continue;
+      const sel = pt.id === mapState.selectedId || pt.pinned;
+      const r = sel ? 7.5 : (pt.done ? 3.5 : 5.2);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = pt.done ? 'rgba(180,180,190,0.45)' : (pt.color || '#dfbe7e');
+      ctx.fill();
+      ctx.lineWidth = sel ? 2.4 : 1.3;
+      ctx.strokeStyle = sel ? '#ffffff' : '#111216';
+      ctx.stroke();
+    }
+
+    // 绘制当前位置 / 离线起点
+    if (mapState.data.fix) {
+      const [fx, fy] = mapToScreen(mapState.data.fix.x, mapState.data.fix.y, w, h);
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate((mapState.data.fix.angle || 0) * Math.PI / 180);
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(223, 190, 126, 0.28)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, -8); ctx.lineTo(6, 7); ctx.lineTo(0, 4); ctx.lineTo(-6, 7); ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#111216';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function renderMapDetail(spotId) {
+    const pt = (mapState.data.points || []).find(p => p.id === spotId);
+    const box = document.getElementById('mapDetailCard');
+    if (!pt) return;
+    const photoHtml = (liveBackend && pt.has_photo && pt.code_id)
+      ? `<img class="spot-photo" src="/api/spot-photo/${encodeURIComponent(pt.code_id)}?token=${encodeURIComponent(apiToken)}" alt="${escHtml(pt.name)}" />`
+      : '';
+    const respawnBtn = pt.is_material
+      ? (pt.cooldown
+          ? `<button class="btn" onclick="mapResetRespawn(${pt.id})">重置采集冷却（立即恢复）</button>`
+          : `<button class="btn" onclick="mapMarkRespawn(${pt.id})">记已采集（24h 倒计时）</button>`)
+      : '';
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <strong style="font-size:15px">${escHtml(pt.name)}</strong>
+        <span class="tag ${pt.done ? 'mint' : pt.cooldown ? 'purple' : 'amber'}">${pt.done ? '已收集' : pt.cooldown ? '冷却中' : escHtml(pt.cat)}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text-2)" class="num">${escHtml(pt.area || '白银城')} · ${escHtml(pt.code_id || pt.id)} · (${Math.round(pt.x * 2)}, ${Math.round(pt.y * 2)})</div>
+      ${photoHtml}
+      ${pt.code ? `<div class="tag amber">开箱密码：${escHtml(pt.code)}</div>` : ''}
+      ${pt.tip ? `<div style="font-size:12.5px;color:var(--text-2);line-height:1.5">${escHtml(pt.tip)}</div>` : ''}
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:auto">
+        <button class="btn accent" onclick="chooseSpotAction(${pt.id})">设为当前指引目标</button>
+        ${respawnBtn}
+        <button class="btn" onclick="toggleSpotDoneAction(${pt.id})">${pt.done ? '撤销收集记录' : '标记为已收集'}</button>
+      </div>
+    `;
+  }
+
+  function mapMarkRespawn(id) {
+    if (liveBackend) apiAction('mark_respawn', { id }).then(() => loadMapView()).catch(err => showToast(err.message));
+  }
+  function mapResetRespawn(id) {
+    if (liveBackend) apiAction('reset_respawn', { id }).then(() => loadMapView()).catch(err => showToast(err.message));
+  }
+
+  function chooseSpotAction(id) {
+    if (liveBackend) apiAction('choose_spot', { id }).then(() => loadMapView()).catch(err => showToast(err.message));
+  }
+  function toggleSpotDoneAction(id) {
+    if (liveBackend) apiAction('toggle_spot_done', { id }).then(() => loadMapView()).catch(err => showToast(err.message));
+  }
+
+  (function bindMapEvents() {
+    const wrap = document.getElementById('mapWrap');
+    const cv = document.getElementById('mapCanvas');
+    if (!wrap || !cv) return;
+    wrap.addEventListener('wheel', e => {
+      e.preventDefault();
+      const rect = cv.getBoundingClientRect();
+      const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+      const [bx, by] = screenToMap(mx, my, rect.width, rect.height);
+      const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      mapState.cam.zoom = Math.max(0.14, Math.min(2.6, mapState.cam.zoom * factor));
+      mapState.cam.x = bx - (mx - rect.width / 2) / mapState.cam.zoom;
+      mapState.cam.y = by - (my - rect.height / 2) / mapState.cam.zoom;
+      drawMapCanvas();
+    }, { passive: false });
+    wrap.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      mapState.dragging = true;
+      mapState.moved = false;
+      mapState.lastMouse = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('mousemove', e => {
+      if (!mapState.dragging) return;
+      const dx = e.clientX - mapState.lastMouse.x, dy = e.clientY - mapState.lastMouse.y;
+      if (Math.hypot(dx, dy) > 3) mapState.moved = true;
+      mapState.lastMouse = { x: e.clientX, y: e.clientY };
+      mapState.cam.x -= dx / mapState.cam.zoom;
+      mapState.cam.y -= dy / mapState.cam.zoom;
+      drawMapCanvas();
+    });
+    window.addEventListener('mouseup', () => { mapState.dragging = false; });
+    wrap.addEventListener('click', e => {
+      if (mapState.moved) return;
+      const rect = cv.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      let best = null, bestD = 14;
+      for (const pt of mapState.data.points || []) {
+        if ((pt.done || pt.inferred || pt.cooldown) && !mapState.showDone && pt.id !== mapState.selectedId) continue;
+        const [px, py] = mapToScreen(pt.x, pt.y, rect.width, rect.height);
+        const d = Math.hypot(px - sx, py - sy);
+        if (d < bestD) { bestD = d; best = pt; }
+      }
+      if (best) {
+        mapState.selectedId = best.id;
+        renderMapDetail(best.id);
+        drawMapCanvas();
+      }
+    });
+    wrap.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      if (!liveBackend) { showToast('正式运行后右键可直接设为离线起点'); return; }
+      const rect = cv.getBoundingClientRect();
+      const [mx, my] = screenToMap(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+      apiAction('set_origin', { x: mx, y: my }).then(() => loadMapView()).catch(err => showToast(err.message));
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => { if (state.view === 'map') drawMapCanvas(); }).observe(wrap);
+    }
+  })();
+
+  /* ===== 离线任务簿 ===== */
+  const questState = {
+    loaded: false,
+    kind: '全部',
+    selectedId: null,
+    data: { phases: [], phase: -1, rep: -1, areas: [], items: [] }
+  };
+
+  async function loadQuestsView() {
+    if (!liveBackend) { renderQuests(); return; }
+    try {
+      const res = await apiGet('/api/quests');
+      questState.data = res.quests;
+      questState.loaded = true;
+      const areaSel = document.getElementById('questAreaSel');
+      if (areaSel.options.length <= 1) {
+        questState.data.areas.forEach((name, idx) => {
+          const opt = document.createElement('option');
+          opt.value = String(idx);
+          opt.textContent = name;
+          areaSel.appendChild(opt);
+        });
+      }
+      const phaseSel = document.getElementById('questPhaseSel');
+      if (phaseSel.options.length <= 1) {
+        questState.data.phases.forEach((name, idx) => {
+          const opt = document.createElement('option');
+          opt.value = String(idx);
+          opt.textContent = '主线：' + name;
+          phaseSel.appendChild(opt);
+        });
+      }
+      phaseSel.value = String(questState.data.phase);
+      renderQuests();
+    } catch (err) {
+      showToast('加载任务簿失败：' + err.message);
+    }
+  }
+
+  function setQuestKind(kind, btn) {
+    questState.kind = kind;
+    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderQuests();
+  }
+
+  function saveQuestProgress() {
+    if (!liveBackend) return;
+    const phase = Number(document.getElementById('questPhaseSel').value);
+    apiAction('quest_progress', { phase }).then(() => loadQuestsView()).catch(err => showToast(err.message));
+  }
+
+  function renderQuests() {
+    const statusFilter = document.getElementById('questStatusSel').value;
+    const areaFilter = Number(document.getElementById('questAreaSel').value);
+    const kw = (document.getElementById('questSearch').value || '').trim().toLowerCase();
+    const list = (questState.data.items || []).filter(q => {
+      if (questState.kind !== '全部' && q.kind !== questState.kind) return false;
+      if (statusFilter === '未完成' && q.done) return false;
+      if (statusFilter === '已完成' && !q.done) return false;
+      if (statusFilter === '可尝试' && q.status !== '可尝试') return false;
+      if (areaFilter >= 0 && q.area_idx !== areaFilter) return false;
+      if (kw && !(`${q.title} ${q.role} ${q.area} ${q.code_id}`.toLowerCase().includes(kw))) return false;
+      return true;
+    });
+
+    const box = document.getElementById('questListBox');
+    box.innerHTML = list.slice(0, 120).map(q => {
+      const act = q.id === questState.selectedId;
+      const cls = q.done ? 'mint' : q.status === '可尝试' ? 'blue' : q.status === '缺前置' ? 'rose' : 'amber';
+      return `
+        <button class="quest-item ${act ? 'active' : ''}" onclick="selectQuest(${q.id})">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <strong style="font-size:13px">${escHtml(q.title)}</strong>
+            <span class="tag ${cls}">${escHtml(q.status)}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-3)">${escHtml(q.kind)} · ${escHtml(q.area)}${q.role ? ' · ' + escHtml(q.role) : ''}</div>
+        </button>
+      `;
+    }).join('') || '<div style="padding:24px;text-align:center;color:var(--text-3);font-size:13px">没有匹配的任务</div>';
+
+    if (questState.selectedId !== null) renderQuestDetail(questState.selectedId);
+  }
+
+  function selectQuest(id) {
+    questState.selectedId = id;
+    renderQuests();
+    renderQuestDetail(id);
+  }
+
+  function renderQuestDetail(id) {
+    const q = (questState.data.items || []).find(it => it.id === id);
+    const box = document.getElementById('questDetailBox');
+    if (!q) return;
+    const missHtml = q.missing && q.missing.length
+      ? `<div class="tag rose">缺少前置：${escHtml(q.missing.join('、'))}</div>`
+      : '';
+    const stepsHtml = (q.steps && q.steps.length)
+      ? q.steps.map((line, i) => `
+          <div class="quest-step-row ${i === q.step ? 'active' : ''}" onclick="setQuestStepAction(${q.id}, ${i})">
+            <span class="tag ${i === q.step ? 'blue' : ''}">${i + 1}</span>
+            <span>${escHtml(line)}</span>
+          </div>
+        `).join('')
+      : `<div style="font-size:13px;color:var(--text-2);line-height:1.6">${escHtml(q.clue || '在地图标注范围内查找触发。')}</div>`;
+
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <div>
+          <div style="font-size:17px;font-weight:700">${escHtml(q.title)}</div>
+          <div style="font-size:12px;color:var(--text-2);margin-top:3px">${escHtml(q.kind)} · ${escHtml(q.area)}${q.role ? ' · 接取：' + escHtml(q.role) : ''} · 坐标 (${q.x}, ${q.y})</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn sm accent" onclick="trackQuestAction(${q.id})">在地图指引</button>
+          <button class="btn sm" onclick="markQuestAction(${q.id})">${q.done ? '恢复未完成' : '标记完成'}</button>
+        </div>
+      </div>
+      ${missHtml}
+      <div style="display:flex;flex-direction:column;gap:8px">${stepsHtml}</div>
+    `;
+  }
+
+  function setQuestStepAction(id, step) {
+    if (liveBackend) apiAction('quest_step', { id, step }).then(() => loadQuestsView()).catch(err => showToast(err.message));
+  }
+  function markQuestAction(id) {
+    if (liveBackend) apiAction('quest_mark', { id }).then(() => loadQuestsView()).catch(err => showToast(err.message));
+  }
+  function trackQuestAction(id) {
+    if (!liveBackend) return;
+    apiAction('choose_spot', { id }).then(() => {
+      switchView('map');
+    }).catch(err => showToast(err.message));
+  }
+
+  /* ===== 可视化快捷键录制（键盘组合键 + 鼠标中键/侧键）===== */
+  let recordingTarget = null;
+
+  function renderBindings() {
+    const el = document.getElementById('bindingsTable');
+    if (!el) return;
+    el.innerHTML = (state.bindingsDetail || []).map(row => {
+      const recKb = recordingTarget && recordingTarget.kind === '键盘' && recordingTarget.action === row.action;
+      const recMs = recordingTarget && recordingTarget.kind === '鼠标' && recordingTarget.action === row.action;
+      return `
+        <div class="bind-row">
+          <div style="font-size:13px;font-weight:550">${row.label}</div>
+          <div class="bind-pills">
+            <button class="key-btn ${recKb ? 'recording' : ''}" onclick="startRecordKey('键盘', '${row.action}')">
+              键盘：${recKb ? '请按键 (Esc取消)…' : row.keyboard}
+            </button>
+            ${row.keyboard !== '未绑定' ? `<button class="btn ghost sm" style="padding:3px 6px" title="解绑键盘" onclick="clearKeyAction('键盘', '${row.action}')">×</button>` : ''}
+            <button class="key-btn ${recMs ? 'recording' : ''}" onmousedown="captureMouseBind(event, '${row.action}')" onclick="startRecordKey('鼠标', '${row.action}')">
+              鼠标：${recMs ? '点中键或侧键…' : row.mouse}
+            </button>
+            ${row.mouse !== '未绑定' ? `<button class="btn ghost sm" style="padding:3px 6px" title="解绑鼠标" onclick="clearKeyAction('鼠标', '${row.action}')">×</button>` : ''}
+            <span class="tag">手柄：${row.gamepad}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function startRecordKey(kind, action) {
+    recordingTarget = { kind, action };
+    renderBindings();
+    showToast(kind === '键盘' ? '请按下新的键盘快捷键（支持 Ctrl/Alt/Shift 组合，Esc 取消）' : '请直接点击鼠标中键或侧键（Esc 取消）');
+  }
+
+  function clearKeyAction(kind, action) {
+    recordingTarget = null;
+    if (liveBackend) apiAction('bind_key', { kind, action, code: 0 }).catch(err => showToast(err.message));
+  }
+
+  function resetKeysAction() {
+    recordingTarget = null;
+    if (liveBackend) apiAction('reset_keys').catch(err => showToast(err.message));
+    else showToast('已恢复默认键鼠快捷键');
+  }
+
+  function captureMouseBind(e, action) {
+    if (!recordingTarget || recordingTarget.kind !== '鼠标' || recordingTarget.action !== action) return;
+    const mapBtn = { 1: 4, 3: 5, 4: 6 };
+    const code = mapBtn[e.button];
+    if (!code) return;
+    e.preventDefault();
+    e.stopPropagation();
+    recordingTarget = null;
+    if (liveBackend) apiAction('bind_key', { kind: '鼠标', action, code }).catch(err => showToast(err.message));
+  }
+
+  window.addEventListener('keydown', e => {
+    if (!recordingTarget) return;
+    e.preventDefault();
+    if (e.key === 'Escape') {
+      recordingTarget = null;
+      renderBindings();
+      showToast('已取消改键');
+      return;
+    }
+    if (recordingTarget.kind !== '键盘') return;
+    const vk = e.keyCode || 0;
+    const allowed = (vk >= 48 && vk <= 57) || (vk >= 65 && vk <= 90) || (vk >= 112 && vk <= 123)
+      || (vk >= 96 && vk <= 105) || [33, 34, 35, 36, 45, 46, 192].includes(vk);
+    if (!allowed) return;
+    const mod = (e.altKey ? 0x100 : 0) | (e.ctrlKey ? 0x200 : 0) | (e.shiftKey ? 0x400 : 0);
+    const { action } = recordingTarget;
+    recordingTarget = null;
+    if (liveBackend) apiAction('bind_key', { kind: '键盘', action, code: mod | vk }).catch(err => showToast(err.message));
+  });
+
+  window.addEventListener('mousedown', e => {
+    if (!recordingTarget || recordingTarget.kind !== '鼠标') return;
+    const mapBtn = { 1: 4, 3: 5, 4: 6 };
+    const code = mapBtn[e.button];
+    if (!code) return;
+    e.preventDefault();
+    const { action } = recordingTarget;
+    recordingTarget = null;
+    if (liveBackend) apiAction('bind_key', { kind: '鼠标', action, code }).catch(err => showToast(err.message));
+  });
+
+  /* ===== 3 步交互式新手指引 ===== */
+  function fmtKeycaps(text) {
+    return (text || '未绑定').split('+').map(k => `<span class="kbd">${k.trim()}</span>`).join('+');
+  }
+  const guideSteps = [
+    {
+      title: '欢迎使用《白银之城 · 寻宝雷达》',
+      sub: '第 1 步 · 10 秒完成最佳画面准备（纯本机看屏，绝不读内存）',
+      render: () => `
+        <div class="guide-step-card">
+          <div class="check-item"><span>1. 游戏显示模式设为 <strong>无边框全屏</strong></span><span class="tag mint">防止黑屏</span></div>
+          <div class="check-item"><span>2. 进街道后保持左上角 <strong>圆形小地图完整露出</strong></span><span class="tag mint">自动定位</span></div>
+          <div class="check-item"><span>3. Windows HDR 状态检测</span><span class="tag ${state.hdr ? 'amber' : 'mint'}">${state.hdr ? '已开启（自动补偿）' : '已关闭 · 正常'}</span></div>
+          <div class="check-item"><span>4. 地图素材与中文 OCR 就绪</span><span class="tag mint">${state.totalSpots} 点 · 就绪</span></div>
+          <div style="font-size:11.5px;line-height:1.55;color:var(--text-3);padding-top:4px">
+            日后更新地图：到「设置 → 更新地图包」，在原项目发布页点「离线玩家包 / Offline ZIP」或底部 Assets 里的 <strong>Web.zip</strong>（勿选 .apk）下载后拖入即可。本工具为独立开源项目，与地图作者无合作或推荐关系。
+          </div>
+        </div>
+      `
+    },
+    {
+      title: '灵动岛自动指路 + 省心消点',
+      sub: '第 2 步 · 平时只占一小条胶囊，靠近才展开，绝不遮挡战斗视野',
+      render: () => `
+        <div class="guide-step-card" style="gap:12px">
+          <div style="font-size:13px;line-height:1.65;color:var(--text-2)">
+            • <strong style="color:var(--text-1)">开箱自动记录</strong>：领完奖励后顶部弹出绿色对勾，自动切换下一个目标。<br/>
+            • <strong style="color:var(--text-1)">以前拿过的空箱自动跳过</strong>：走到旁边或路过发现小地图没有宝箱图标，会自动延后或标为疑似已开。<br/>
+            • <strong style="color:var(--text-1)">自由拖动吸附</strong>：鼠标直接拖灵动岛就能吸到屏幕任意角落，且永远不抢游戏焦点。
+          </div>
+        </div>
+      `
+    },
+    {
+      title: '记住这 3 个快捷键就够了',
+      sub: '第 3 步 · 键鼠与手柄天然共存，随时可改键',
+      render: () => {
+        const list = (state.shortcuts[state.guideDevice] || []).slice(0, 3);
+        return `
+          <div style="display:flex;justify-content:flex-end">
+            <div class="segment">
+              <button class="${state.guideDevice === '键鼠' ? 'active' : ''}" onclick="setGuideDev('键鼠')">键鼠当前</button>
+              <button class="${state.guideDevice === '手柄' ? 'active' : ''}" onclick="setGuideDev('手柄')">手柄当前</button>
+            </div>
+          </div>
+          <div class="guide-step-card">
+            ${list.map(row => `<div class="check-item"><span>${row.label}</span><span>${fmtKeycaps(row.key)}</span></div>`).join('')}
+          </div>
+        `;
+      }
+    }
+  ];
+
+  function renderGuide() {
+    const s = guideSteps[state.guideStep];
+    document.querySelectorAll('#stepDots span').forEach((d, i) => {
+      d.className = i === state.guideStep ? 'active' : (i < state.guideStep ? 'done' : '');
+    });
+    document.getElementById('guideBody').innerHTML = `
+      <div>
+        <div style="font-size:19px;font-weight:700;letter-spacing:-0.02em">${s.title}</div>
+        <div style="font-size:12.5px;color:var(--text-2);margin-top:4px">${s.sub}</div>
+      </div>
+      ${s.render()}
+    `;
+    document.getElementById('guidePrev').style.visibility = state.guideStep > 0 ? 'visible' : 'hidden';
+    document.getElementById('guideNext').textContent = state.guideStep === 2 ? '开始寻宝' : '下一步';
+  }
+  function setGuideDev(dev) { state.guideDevice = dev; renderGuide(); }
+  function moveGuide(delta) {
+    if (state.guideStep + delta >= guideSteps.length) {
+      closeGuide(true);
+      return;
+    }
+    state.guideStep = Math.max(0, state.guideStep + delta);
+    renderGuide();
+  }
+  function openGuide() { state.guideStep = 0; renderGuide(); document.getElementById('guideModal').classList.add('open'); }
+  function closeGuide(markDone = false) {
+    document.getElementById('guideModal').classList.remove('open');
+    if (markDone || !state.guideDone) {
+      state.guideDone = true;
+      if (liveBackend) apiAction('finish_guide').catch(() => {});
+      else if (markDone) showToast('新手引导已完成，随时可在左下角重看');
+    }
+  }
+
+  /* ===== Toast ===== */
+  let toastTimer = null;
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  // 初始化与单窗口关窗自动退出
+  if (liveBackend) {
+    const notifyClose = () => {
+      try { navigator.sendBeacon(`/api/window-closed?token=${encodeURIComponent(apiToken)}`); } catch {}
+    };
+    window.addEventListener('pagehide', notifyClose);
+    window.addEventListener('beforeunload', notifyClose);
+
+    apiGet('/api/state').then(res => {
+      applyBackendState(res.state, true);
+      requestAnimationFrame(syncNavIndicator);
+    }).catch(err => showToast('连接本地引擎失败：' + err.message));
+    const pollState = () => {
+      if (document.hidden) return;
+      apiGet('/api/state').then(res => applyBackendState(res.state, false)).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollState(); });
+    window.addEventListener('focus', pollState);
+    setInterval(pollState, 1500);
+  } else {
+    syncAllUI();
+    openGuide();
+    requestAnimationFrame(syncNavIndicator);
+  }
+</script>
+</body>
+</html>

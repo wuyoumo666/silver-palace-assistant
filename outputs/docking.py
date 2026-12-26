@@ -15,7 +15,7 @@ def snap(frame: Rect, left: int, top: int) -> Position:
     return max(0,min(1,(left-x)/w)),max(0,min(1,(top-y)/h))
 
 
-def place(frame: Rect, size: tuple[int,int], position: Position) -> tuple[int,int]:
+def place(frame: Rect, size: tuple[int,int], position: Position, base_h: int = 0) -> tuple[int,int]:
     x,y,w,h = frame
     mx,my,mw,mh = map_box(frame)
     width,height = size
@@ -27,7 +27,12 @@ def place(frame: Rect, size: tuple[int,int], position: Position) -> tuple[int,in
     elif position is None:
         left,top = mx+mw+gap,my
     else:
-        left,top = x+round(position[0]*w),y+round(position[1]*h)
+        left = x+round(position[0]*w)
+        if base_h>0 and position[1]>=.62 and height>base_h:
+            bottom = min(y+h, y+round(position[1]*h)+base_h)
+            top = bottom-height
+        else:
+            top = y+round(position[1]*h)
     left = max(x,min(left,x+w-width))
     top = max(y,min(top,y+h-height))
     if left<mx+mw and top<my+mh and left+width>mx and top+height>my:

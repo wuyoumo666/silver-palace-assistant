@@ -1,5 +1,6 @@
 import ctypes
 import time
+from contextlib import ExitStack
 import numpy as np
 from collections.abc import Iterator
 import win32gui as gui
@@ -217,25 +218,28 @@ def read_region(hwnd,pos,size,out,covers=()):
     if gui.GetForegroundWindow()!=hwnd:
         return None
     x, y = gui.ClientToScreen(hwnd, pos)
-    hdc = gui.GetDC(0)
-    src = win32ui.CreateDCFromHandle(hdc)
-    dst = src.CreateCompatibleDC()
-    bitmap = win32ui.CreateBitmap()
-    try:
+    with ExitStack() as release:
+        hdc = gui.GetDC(0)
+        release.callback(gui.ReleaseDC,0,hdc)
+        src = win32ui.CreateDCFromHandle(hdc)
+        dst = src.CreateCompatibleDC()
+        release.callback(dst.DeleteDC)
+        bitmap = win32ui.CreateBitmap()
         bitmap.CreateCompatibleBitmap(src, *size)
-        dst.SelectObject(bitmap)
-        dst.BitBlt((0, 0), size, src, (x, y), 0x00CC0020)
-        raw = bitmap.GetBitmapBits(True)
+        # 创建成功才有可删除的句柄。先换回原位图，再释放选入的位图。
+        release.callback(gui.DeleteObject,bitmap.GetHandle())
+        original = dst.SelectObject(bitmap)
+        release.callback(dst.SelectObject,original)
         if gui.GetForegroundWindow()!=hwnd:
             return None
-        im = Image.frombytes('RGB', size, raw, 'raw', 'BGRX')
-        for a,b,c,d in covers:
-            im.paste('black',(a-x,b-y,c-x,d-y))
-        return im.resize(out)
-    finally:
-        dst.DeleteDC()
-        gui.ReleaseDC(0, hdc)
-        gui.DeleteObject(bitmap.GetHandle())
+        dst.BitBlt((0, 0), size, src, (x, y), 0x00CC0020)
+        raw = bitmap.GetBitmapBits(True)
+    if gui.GetForegroundWindow()!=hwnd:
+        return None
+    im = Image.frombytes('RGB', size, raw, 'raw', 'BGRX')
+    for a,b,c,d in covers:
+        im.paste('black',(a-x,b-y,c-x,d-y))
+    return im.resize(out)
 
 
 def chest_scene(focus: int, covers) -> Image.Image | None:

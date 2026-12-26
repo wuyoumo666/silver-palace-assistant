@@ -1,8 +1,8 @@
-import sys, json, runpy
+import sys, json
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,'outputs')
-from capture import capture
+from preview_ui import create
 from observations import Observer, chest_reward, opening_prompt
 from locator import BASE, Locator, nearby, Fix
 from PIL import Image, ImageDraw
@@ -24,14 +24,7 @@ for damage in [(0,148,42,184),(0,195,42,228),(0,0,42,160)]:
     ImageDraw.Draw(fake).rectangle(damage,fill='black')
     assert not chest_reward(fake)
 print('only reward frame; shifted, single and incomplete rewards PASS')
-code=runpy.run_path('outputs/radar.pyw')
-Radar=code['Radar']
-g=Radar.__init__.__globals__
-root=g['tk'].Tk()
-root.withdraw()
-g['SAVE']=Path('work/verified_progress.json')
-g['AUTO']=Path('work/verified_inferred.json')
-app=Radar(root)
+app,g,tmp=create()
 def reset():
     app.observer=Observer(app.city,app.points)
     app.done=[]
@@ -62,10 +55,15 @@ feed(-2,110)
 assert not app.done
 feed(-6,120)
 feed(-2,126)
+assert app.done==[110107]
+reset()
+feed(-6,120)
+feed(-2,127.1)
 assert not app.done
 reset()
 feed(-6,130,yes)
 feed(-2,131,yes)
 assert not app.done
 print('moving, lost map, duplicate, unarmed, expired and stale rewards PASS')
-root.destroy()
+app.root.destroy()
+tmp.cleanup()

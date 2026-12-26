@@ -43,7 +43,8 @@ def attraction(spots):
     split = [(frame(loot=[row]),None) for row in LOOT]
     assert not replay(spots,ROOF,BEFORE+split)
     assert replay(spots,ROOF,BEFORE+split+split[-1:])==[BY_ID['FC0406']]
-    assert not replay(spots,ROOF,BEFORE+split[:1]*5+split[1:]+split)
+    assert replay(spots,ROOF,BEFORE+split[:1]*5+split[1:]+split)==[BY_ID['FC0406']]
+    assert not replay(spots,ROOF,BEFORE+split[:1]*9+split[1:]+split)
     for events in ([partial,BLANK,image], [partial,FINE_PAY,image],
                    [image,(frame(),1),image], [partial,(frame(banner='任务完成'),0)],
                    [image,(*image,ROOF)], [partial,(*image,replace(SOLO,x=2390))]):

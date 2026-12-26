@@ -3,7 +3,7 @@ import json
 from dataclasses import replace
 from queue import Queue
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from preview_ui import create
 from atlas_data import BY_ID
 from locator import Fix
@@ -61,6 +61,9 @@ def safety(spots):
     assert not replay(spots,P,post)
     assert not replay(spots,M,pickup)
     assert not replay(spots,M,post[:-1])
+    assert replay(spots,M,[*post[:-1],empty,post[-1]])==[MB]
+    assert not replay(spots,M,[*post[:-1],empty,empty,post[-1]])
+    assert not replay(spots,M,[*post[:-1],frame(banner='挑战失败'),post[-1]])
     assert not replay(spots,M,post[:-1]+[frame(['盎司x2000','声望x20','物品x2'])])
     assert not replay(spots,M,[empty,empty,frame(SECOND),frame(SECOND)])
     assert not replay(spots,M,[empty,empty,frame([FIRST[0],FIRST[1],FIRST[-1]])]*2)
@@ -68,6 +71,42 @@ def safety(spots):
     assert not replay(twin,M,post,{42})
     assert not replay(spots,Fix(1471,1060,0,.76),[empty]*8)
     print('PASS pass-by, mixed labels, adjacent and collected points, stale rewards, low confidence, reset')
+
+
+def cadence(r,g):
+    reader = SimpleNamespace(results=Queue(),busy=False,failed=False,close=Mock(),submit=Mock())
+    r.reader = reader
+    wall = Fix(1871,1622,0,.73)
+    with patch.dict(g,gui=SimpleNamespace(GetForegroundWindow=lambda:42),task_regions=Mock(return_value=None)), \
+            patch('time.monotonic',return_value=100.) as clock:
+        for pose in (P,M,POST,wall,replace(P,x=P.x+1),replace(M,x=M.x-1)):
+            r.fix = pose
+            r.read_tasks(42)
+            assert g['task_regions'].call_args.args[-1] is True
+            assert abs(r.next_scan-clock.return_value-.16)<1e-6
+            clock.return_value += .17
+        r.fix = Fix(1856,1165,4,.654)
+        r.read_tasks(42)
+        assert r.fast_target==BY_ID['SS0602'] and len(g['task_regions'].call_args.args)==1
+        assert abs(r.next_scan-clock.return_value-.16)<1e-6
+        clock.return_value += .17
+        for pose in (None,replace(M,score=.35),replace(P,score=.48)):
+            r.fix = pose
+            r.read_tasks(42)
+            assert len(g['task_regions'].call_args.args)==1
+            assert abs(r.next_scan-clock.return_value-.30)<1e-6
+            clock.return_value += .31
+        for code in ('MB0303','MB0304','MB0801','MB0305','LP0801','LP0310','LP0309'):
+            s = r.plan.spots[BY_ID[code]]
+            r.fix = Fix(round(s.x)-1,round(s.y)+1,0,.7)
+            r.next_scan = clock.return_value+.28
+            r.read_tasks(42)
+            assert r.fast_target==BY_ID[code] and abs(r.next_scan-clock.return_value-.16)<1e-6
+            clock.return_value += .05
+        assert 119<r.reader_until-clock.return_value<=120
+    r.stop_reader()
+    reader.close.assert_called_once()
+    print('PASS 160ms scans at measured mailbox, package and wall offsets, weak or lost location at 300ms')
 
 
 def mailbox(r,g):
@@ -212,14 +251,105 @@ def save_and_restore(r,g):
     print('PASS measured LP0707, LP1003 and MB0702 rewards, independent progress, history and undo')
 
 
+def street_scene(spots):
+    title = (['寻找旧时光','寻找失主','0重现街景'],[],[])
+    maid = (['寻找失主','0重现街景'],['完美主义的女仆'],[])
+    # 实机右侧晶体、书签与顶部声望增量分帧出现，未读到「街景已复原」。
+    first = ([],[],[r'0反应釜品体\10',r'万物研究\2'])
+    book = ([],['3292/5225'],['0反应釜品体','盎司','万物研究0x2','诡的蓝钢书x2'])
+    rep = (['寻找失主'],['声望值礻20'],['0反应釜品体','盎司','x2',r'啲蓝钢书签\2'])
+    money = ([],[],['0反应釜品体','盎司','x2000','书签x2'])
+    series = [title,maid,first,book,rep]
+    count = 0
+    for n,s in spots.items():
+        if s.name!='重现街景':
+            continue
+        pose = Fix(round(s.x)+1,round(s.y)-1,0,.71)
+        assert replay(spots,pose,series+[money])==[n],n
+        assert replay(spots,pose,[title,maid,first,book,money])==[n],n
+        count += 1
+    n = BY_ID['SS0602']
+    # 完成后另获一次小地图授权，实测 SS0602 相对标注点偏移 (+1,+3)。
+    pose = Fix(1856,1165,4,.6538127064704895)
+    assert replay(spots,pose,series)==[n]
+    chest = spots[BY_ID['LC0601']]
+    assert not replay(spots,Fix(round(chest.x),round(chest.y),4,.71),series)
+    for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+        assert replay(spots,replace(pose,x=pose.x+dx,y=pose.y+dy),series)==[n]
+    t = Tracker(spots)
+    for at,part in ((17.13,title),(17.42,maid),(23.71,([],[],['了〕盎司'])),(23.86,first),
+                    (24.23,book),(24.62,([],['声望值00','3300/5225'],book[2])),(25.11,rep)):
+        event = t.feed(part,pose,False,at,set())
+        assert (event[0] if event else None)==(n if at==25.11 else None)
+    for invalid in (series[1:],series[2:],[title,maid,book,book],[title,maid,first,first],
+                    [title,maid,frame(banner='挑战失败'),first,book,rep],
+                    [title,maid,frame(prompt='开启宝箱'),first,book,rep],
+                    [title,maid,first,book,frame(['盎司x4000']),rep],
+                    [title,maid,first,book,frame(['盎司x2']),rep],
+                    [title,maid,first,book,([],['声望值+40'],[])],
+                    [title,maid,first,book,([],['声望值20/5225'],[])],
+                    [title,maid]+[(title[0],b,c) for _,b,c in series[2:]]+[frame(),frame()],
+                    [title,maid]+[frame()]*21+series[2:]):
+        assert not replay(spots,pose,invalid)
+    for bad in (None,replace(pose,score=.48),replace(pose,x=pose.x+16)):
+        assert not replay(spots,bad,series)
+    assert not replay(spots,pose,series,{n})
+    assert not replay(spots,pose,series,under=True)
+    t = Tracker(spots)
+    for i,f in enumerate(series):
+        if i==2:
+            t.record_position(Fix(round(chest.x),round(chest.y),4,.71),10.5)
+        assert not t.feed(f,pose,False,10+i*.35,set())
+    for cat in ('精工','保险箱','解谜','邮筒'):
+        assert not replay({n:spots[n],42:replace(spots[n],category=cat,x=1859)},pose,series,{42})
+    print('PASS real street-scene split rewards at',count,'map points, no title-only, pass-by, stale or conflicting confirmation')
+
+
+def puzzle_banners(spots):
+    # 合成文案覆盖正反语序。不能把这些句子当成实机采集记录。
+    examples = {
+        '重现街景':('街景已复原','街景已重现','已复原街景','街景复原成功','重现街景完成'),
+        '关闭故障电网':('故障电网已关闭','故障电网关闭成功'),
+        '校准故障灯具':('故障灯具已校准','故障灯具校准成功'),
+        '重启极锥':('极锥已重启','已重启极锥','极锥重启成功'),
+        '古迹修复':('古迹已修复','已修复古迹','古迹修复完成'),
+    }
+    tracker = Tracker(spots)
+    count = 0
+    for name,lines in examples.items():
+        for n in tracker.names[name]:
+            s = spots[n]
+            pose = Fix(round(s.x)+1,round(s.y)-1,0,.7)
+            for text in lines:
+                assert tracker.identify([text],pose,s.underground)==n,(n,text)
+                assert not tracker.identify([text],None,s.underground)
+                assert not tracker.identify([text],replace(pose,score=.4),s.underground)
+            count += 1
+        one = {n:s}
+        result = frame(banner=lines[-1])
+        assert replay(one,pose,[result,result],under=s.underground)==[n]
+        assert not replay(one,pose,[result],under=s.underground)
+        assert not replay(one,pose,[result,result],{n},s.underground)
+        assert not replay(one,pose,[result,result],under=not s.underground)
+        assert not replay({n:s,42:replace(s,x=s.x+3)},pose,[result,result],{42},s.underground)
+        for label in (name,name+'失败',name+'未完成',name+'已完成 0/1','目标更新'+name,'请'+name):
+            assert not tracker.identify([label],pose,s.underground)
+        task = ([name,lines[-1]],[],FIRST,[])
+        assert not replay(one,pose,[task,task,frame(FIRST)],under=s.underground)
+    print('PASS synthetic completion banners at',count,'puzzle points, weak/adjacent/covered/task-only guards')
+
+
 if __name__=='__main__':
     r,g,tmp = create()
     try:
         safety(r.plan.spots)
+        cadence(r,g)
         mailbox(r,g)
         delayed_street(r.plan.spots)
         package_run(r.plan.spots)
         wall(r.plan.spots)
+        puzzle_banners(r.plan.spots)
+        street_scene(r.plan.spots)
         save_and_restore(r,g)
     finally:
         r.root.destroy()
