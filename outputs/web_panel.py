@@ -25,6 +25,7 @@ from diagnostics import export_diagnosis
 from explore import CHESTS, MATERIALS
 from extras import APP_VERSION, check_update
 from gamepad import ACTIONS, KEYBOARD, MODES, describe, key_name
+from hotkeys import debug_key_available
 from locator import BASE, DATA_DIR, LIBRARY, Fix
 from navigation import distance
 from observations import HAS_VISION as HAS_TEMPLATES
@@ -324,6 +325,9 @@ def build_state(r) -> dict:
         'ocr_preferred': r.pad.ocr,
         'ocr_engine': getattr(reader, 'engine', '') or r.last_engine or r.pad.ocr,
         'ocr_stats': ocr_stats,
+        'debug_capture': r.debug_capture is not None,
+        'debug_key': r.debug_capture is not None and debug_key_available(r.pad),
+        'debug_status': r.debug_capture.status if r.debug_capture is not None else '',
         'hdr': _cached_hdr(),
         'has_templates': HAS_TEMPLATES,
         'map_source': 'Gucia Library 导入版' if BASE == LIBRARY else '本机整合版',
@@ -521,6 +525,13 @@ def perform_action(r, action: str, payload: dict) -> dict:
     if action == 'preview_island':
         r.guide.preview_desktop(3.2)
         return {'message': '已在桌面弹出 3 秒真灵动岛预览（按当前位置、缩放与透明度展示）'}
+
+    if action == 'set_debug_capture':
+        r.set_debug_capture(payload.get('enabled') is True)
+        return {'message': '已开启本次采集' if r.debug_capture is not None else '已关闭采集并清空缓存'}
+
+    if action == 'save_debug_capture':
+        return {'message': r.save_debug_capture('按钮')}
 
     if action == 'set_ocr':
         eng = 'ONNX' if payload.get('engine') == 'ONNX' else 'Windows'

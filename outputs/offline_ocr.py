@@ -56,11 +56,13 @@ class OfflineOCR:
         except Exception:
             pass
 
-    def detect(self, parts):
+    def detect(self, parts, *, side_by_side: bool = False):
         # 将各区拼成同一张检测图，留白隔开，检测后按原区域拆回。
         canvas = Image.new('L',(768,512),255)
         boxes = []
-        for part,(x,y) in zip(parts,((8,8),(8,253),(528,8),(528,339))):
+        # 两区竖排裁白边后过窄，容易截掉交互文字笔画。按 32 像素步长平移到奖励区左侧。
+        prompt = (272,83) if side_by_side else (528,339)
+        for part,(x,y) in zip(parts,((8,8),(8,253),(528,8),prompt)):
             if part is None:
                 boxes.append(None)
                 continue
@@ -107,13 +109,15 @@ class OfflineOCR:
             return None
         return region
 
-    def recognize(self, parts: list[Image.Image], skip: set[int] | None = None) -> list[list[str]]:
+    def recognize(self, parts: list[Image.Image | None], skip: set[int] | None = None,
+                  raw: list[list[str]] | None = None) -> list[list[str]]:
         skipped = skip or ()
-        regions = [None if i in skipped else self.prepare(p) for i,p in enumerate(parts)]
+        regions = [None if p is None or i in skipped else self.prepare(p) for i,p in enumerate(parts)]
         result = [[] for _ in parts]
         if not any(regions):
             return result
-        crops = list(self.detect(regions))
+        side_by_side = len(parts)==4 and parts[0] is None and parts[1] is None and all(regions[2:])
+        crops = list(self.detect(regions,side_by_side=side_by_side))
         for offset in range(0,min(len(crops),24),6):
             batch = crops[offset:offset+6]
             widths = [min(640,max(16,round(48*line.width/line.height))) for _,line in batch]
@@ -123,9 +127,13 @@ class OfflineOCR:
             predictions = self.rec.run(None,{self.rec.get_inputs()[0].name:tensor})[0]
             for (index,_),scores in zip(batch,predictions):
                 if text:=self.decode(scores):
+                    if raw is not None:
+                        raw[index].append(text)
                     if index==2:
                         text = re.sub(r'^[蛊盘金盗]司(?=\s*[×xX]?\s*\d)','盎司',text)
                         text = re.sub(r'^反应金晶体(?=\s*[×xX]?\s*\d)','反应釜晶体',text)
+                        # ONNX 有时把左侧图标与「产望」一起读进名称。
+                        text = re.sub(r'^塑产望(?=\s*[×xX]?\s*\d)','声望',text)
                     if index==3:
                         text = text.replace('开启定箱','开启宝箱')
                     result[index].append(text)

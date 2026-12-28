@@ -10,7 +10,7 @@ sys.path.insert(0,'outputs')
 from locator import BASE, Locator
 from observations import Observer, HAS_TEMPLATES, ICON, icon_score
 import capture
-from observations import prompt_scale, reward_match
+from observations import prompt_scale, reward_match, strip_tier
 import numpy as np
 
 SAMPLES = Path('work/reward_sample')
@@ -105,6 +105,12 @@ def neighbors():
     counts = [0,0,0]
     for tier in range(3):
         strip = tier_image(tier)
+        # 交换盎司与第二个 ×2，只给实测珍藏档增加这一种排版。
+        alternate = strip.copy()
+        alternate.paste(strip.crop((0,198,42,214)),(0,128))
+        alternate.paste(strip.crop((0,128,42,144)),(0,198))
+        assert strip_tier(strip)==tier
+        assert strip_tier(alternate)==(2 if tier==2 else None)
         for r in (.8,1.,1.2,1.6,2.4):
             for i in range(80,121,5):
                 prompt = simulate(PROMPT.convert('L'),i/100,r)

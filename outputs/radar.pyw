@@ -63,7 +63,7 @@ from diagnostics import RecognitionLog, build_diagnosis, export_diagnosis
 from extras import (APP_VERSION, RESPAWN_HOURS, RespawnStore, ProfileStore,
                     encode_share_code, decode_share_code, check_update)
 from task_reader import Reader
-from task_tracker import PROMPT_RADIUS, Tracker
+from task_tracker import LOCAL, PROMPT_RADIUS, Tracker
 import tkinter as tk
 import win32con as wc
 from tkinter import messagebox, filedialog
@@ -85,7 +85,7 @@ from gamepad import Controls, KEYBOARD, START_HINT
 from play import Play
 from atlas_data import INFO, BY_ID, FLOORS, offset, relative, load_progress, export_progress
 from atlas_panel import Atlas
-from quests import QUESTS, zones
+from quests import QUESTS, close_enough, zones
 from quest_panel import QuestPanel
 from theme import palette, TkAssetCache, round_image
 
@@ -191,6 +191,8 @@ class Radar:
         data = json.loads((BASE / 'chests.json').read_text('utf8'))
         self.points, self.areas = data['points'], data['districts']
         self.plan = Planner(self.points)
+        self.ocr_neighbors = tuple(s for s in self.plan.spots.values() if not s.underground
+                                   and s.category in (*LOCAL,'保险箱','包裹','邮筒'))
         self.guide = Guide(self)
         self.live = False
         self.tick_job = None
@@ -216,6 +218,7 @@ class Radar:
         self.history = json.loads(self.history_path.read_text('utf8')) if self.history_path.exists() else []
         self.history = [row for row in self.history if row[0] in self.done or row[0] in self.inferred]
         self.reader = None
+        self.debug_capture = None
         self.last_engine = ''
         self.reader_until = 0.
         self.bad_frame = ''
@@ -314,6 +317,41 @@ class Radar:
     def report(self, reason: str, *ids: int):
         if self.live:
             self.diagnostics(reason,*ids)
+            if self.debug_capture is not None:
+                self.debug_capture.report(reason,ids)
+
+    def set_debug_capture(self, enabled: bool) -> None:
+        if enabled == (self.debug_capture is not None):
+            return
+        if not enabled:
+            self.root.after_cancel(self.debug_job)
+            self.debug_capture.close()
+            self.debug_capture = None
+            return
+        from debug_capture import DebugCapture
+        base = DATA_DIR if FROZEN else ROOT.parent/'work'
+        self.debug_capture = DebugCapture(base/'debug_captures')
+        self.poll_debug_capture()
+
+    def poll_debug_capture(self) -> None:
+        debug = self.debug_capture
+        debug.trim(time.monotonic())
+        while not debug.finished.empty():
+            trigger,debug.status = debug.finished.get_nowait()
+            if trigger=='F6' and self.live and self.play.hwnd:
+                self.play.notify(debug.status)
+                self.last_drawn = None
+        self.debug_job = self.root.after(200,self.poll_debug_capture)
+
+    def save_debug_capture(self, trigger: str) -> str:
+        debug = self.debug_capture
+        if debug is None:
+            return '请先开启漏记现场采集'
+        started = debug.save(debug.snapshot(self,trigger))
+        if trigger=='F6' and not started:
+            self.play.notify(debug.status)
+            self.last_drawn = None
+        return debug.status
 
     def open_data(self):
         try:
@@ -347,6 +385,7 @@ class Radar:
         self.book = QuestPanel(self,SAVE)
 
     def reload_profile_state(self) -> None:
+        self.set_debug_capture(False)
         self.reset_scan('中断：切换存档')
         self.load_quests()
         self.tracker = Tracker(self.plan.spots,self.report)
@@ -699,6 +738,12 @@ class Radar:
     def confirm(self, num: int, source:str=''):
         if num in self.done:
             return
+        debug = self.debug_capture
+        if debug is not None and source in ('','地图手动','快捷补记') and num not in QUESTS:
+            # 手动确认会清掉开箱上下文。先留住现场，进度保存成功后才写图片。
+            sample = debug.snapshot(self,source or '手动标记',num)
+        else:
+            debug = None
         if num in self.tracker.chests:
             self.tracker.prompts.pop(num,None)
             self.tracker.recent = None
@@ -707,6 +752,8 @@ class Radar:
             if 'observer' in vars(self) and num in self.observer.candidates:
                 self.observer.pending = self.observer.active = None
         self.save(self.done+[num],source=source)
+        if debug is not None:
+            debug.save(sample)
         if source:
             self.report('已记：'+source,num)
         if num==self.tracker.current:
@@ -801,7 +848,7 @@ class Radar:
         if not messagebox.askyesno('实时模式有封号风险',tips+
                 '国服公平运营声明禁止第三方辅助工具。实时识图可能导致封号。\n\n'
                 '开启后会在本机读取前台游戏的小地图、交互、任务栏、完成提示、奖励栏及宝箱附近的画面中央区域，'
-                '自动记录匹配到的完成提示。可在设置里找回。不会保存截图。\n\n仍要开启吗？',
+                '自动记录匹配到的完成提示。可在设置里找回。默认不保存截图。\n\n仍要开启吗？',
                 default='no',parent=self.root):
             return
         self.start_live()
@@ -1188,6 +1235,8 @@ class Radar:
             self.report('等待：未取得奖励栏图像',*self.observer.candidates)
             return
         num = self.observer.read_reward(strip, prompt_visible)
+        if self.debug_capture is not None:
+            self.debug_capture.reward(self,strip,prompt_visible,num)
         if num is None and self.observer.pending is None:
             self.tracker.recent = None
         elif prompt_visible and not self.observer.reward_visible:
@@ -1206,6 +1255,7 @@ class Radar:
 
     def on_destroy(self,event):
         if event.widget==self.root:
+            self.set_debug_capture(False)
             self.stop_location()
             if self.slide_job is not None:
                 self.root.after_cancel(self.slide_job)
@@ -1329,7 +1379,7 @@ class Radar:
     def schedule_scan(self,focus: int,now: float) -> None:
         street = self.tracker.near_street(self.fix,self.under)
         wall = self.tracker.near_puzzle('墙壁上的游戏',self.fix,self.under)
-        scene = self.tracker.near_puzzle('重现街景',self.fix,self.under)
+        scene = self.tracker.near_puzzle(None,self.fix,self.under)
         lock,ids = None,()
         if self.pad.chests and not self.under:
             lock = self.tracker.near_lock(self.fix,False)
@@ -1348,6 +1398,31 @@ class Radar:
         street_scan = bool(target in (street,wall) and target is not None or self.tracker.wall or self.tracker.street_watch)
         self.scan_regions(focus,now,street_scan,lock,ids)
 
+    def ocr_skip(self,lock: int | None,ids: tuple[int,...]) -> tuple[int,...]:
+        t,fix = self.tracker,self.fix
+        if self.under or not fix or fix.score<.60 or t.current or t.last_goal or t.last_event:
+            return ()
+        if t.wall or t.scene or self.fast_target in t.puzzles or t.street_watch or t.package_entry:
+            return ()
+        boxes = ids + (t.chest[0] if t.chest else ()) + (t.watch.ids if t.watch else ())
+        locked = lock is not None or t.lock is not None
+        if not boxes and not locked:
+            return ()
+        if any(t.chests[n].category not in ('基础','精工') for n in boxes):
+            return ()
+        # 解谜完成横幅能在 15 像素内生效，精工箱还可能和电网重合。不能只看首个目标。
+        for spot in self.ocr_neighbors:
+            if math.hypot(spot.x-fix.x,spot.y-fix.y)>15:
+                continue
+            if spot.category not in ('保险箱','密码箱'):
+                return ()
+            locked = True
+        # 流言按实际范围判断，差事和轶闻还可能在后续步骤的位置完成。
+        if any(close_enough(n,fix,step) for n,q in QUESTS.items()
+               for step in range(len(q.get('ranges',())) or 1)):
+            return ()
+        return (0,) if locked else (0,1)
+
     def scan_regions(self,focus: int,now: float,street_scan: bool,lock: int | None,ids: tuple[int,...]) -> None:
         covers = [self.guide.bounds] if self.guide.bounds else []
         if self.play.frame in (None,'完整面板') and self.root.winfo_ismapped():
@@ -1359,12 +1434,17 @@ class Radar:
                                 or any(n not in self.done for n in ids))
             if scan_buttons and not (self.tracker.lock or self.tracker.chest) and (ids or lock):
                 self.report('扫描：附近有交互目标',*ids,*((lock,) if lock else ()))
-        waiting = (street_scan or self.fast_target is not None or self.tracker.chest or self.tracker.last_event or (self.tracker.lock and self.tracker.parts)
+        waiting = (street_scan or self.fast_target is not None or self.tracker.scene or self.tracker.chest
+                   or self.tracker.last_event or (self.tracker.lock and self.tracker.parts)
                    or (self.tracker.watch and (self.tracker.watch.clean<2 or self.tracker.watch.started is not None)))
         self.next_scan = now+(.16 if waiting else .22 if scan_buttons else .30)
-        parts = task_regions(covers,True) if scan_buttons else task_regions(covers)
+        skip = self.ocr_skip(lock,ids) if scan_buttons and not street_scan else ()
+        if skip:
+            parts = task_regions(covers,True,skip=skip)
+        else:
+            parts = task_regions(covers,True) if scan_buttons else task_regions(covers)
         if parts and gui.GetForegroundWindow()==focus:
-            tier,effect = None,False
+            tier,effect,strip = None,False,None
             if HAS_TEMPLATES and scan_buttons and not lock and (ids or self.tracker.watch or self.tracker.chest):
                 # 防止区域采完后切换窗口，将其他画面的数字串到本次结果中。
                 window = game()
@@ -1374,7 +1454,12 @@ class Radar:
                     tier = strip_tier(parts[2])
                 if tier is not None:
                     effect = opening_effect(chest_scene(focus,covers))
-            self.reader.submit(parts,(now,focus,self.scan_session,self.fix,self.under,tier,effect))
+            meta = (now,focus,self.scan_session,self.fix,self.under,tier,effect)
+            if self.debug_capture is not None:
+                trace = self.debug_capture.scan(self,parts,strip,meta,lock,ids)
+                self.reader.submit(parts,meta,trace)
+            else:
+                self.reader.submit(parts,meta)
         elif scan_buttons:
             self.report('丢弃：游戏已切出' if gui.GetForegroundWindow()!=focus else '丢弃：未取得交互区画面')
 

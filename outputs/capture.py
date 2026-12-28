@@ -256,7 +256,7 @@ def chest_scene(focus: int, covers) -> Image.Image | None:
     return read_region(hwnd,pos,size,(262,185))
 
 
-def task_regions(covers,include_safe=False) -> list[Image.Image]|None:
+def task_regions(covers,include_safe=False,*,skip: tuple[int,...]=()) -> list[Image.Image | None] | None:
     window = game()
     if not window:
         return None
@@ -269,7 +269,11 @@ def task_regions(covers,include_safe=False) -> list[Image.Image]|None:
     if include_safe:
         boxes += ((w/2+36*s,h/2-88*s,325,218),)
     parts = []
-    for x,y,width,height in boxes:
+    for index,(x,y,width,height) in enumerate(boxes):
+        # 保留原槽位，奖励和交互始终按第 2、3 区处理。整帧 None 仍表示采集失败。
+        if index in skip:
+            parts.append(None)
+            continue
         x,y = max(0,min(w-1,round(x))),max(0,min(h-1,round(y)))
         size = min(w-x,max(1,round(width*s))),min(h-y,max(1,round(height*s)))
         im = read_region(hwnd,(left+x,top+y),size,(width,height),covers)

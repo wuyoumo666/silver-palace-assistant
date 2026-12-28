@@ -125,16 +125,22 @@ def reward_match(image: Image.Image, ratio: float = 1.) -> tuple[int,int,np.ndar
     if not len(hits):
         return None
     marks = reward_rows(gray, REWARD[:, :12])
+    alternate = None
     for y,x in sorted(hits,key=lambda hit:-pairs[tuple(hit)]):
         if y < 70 or y+71 >= len(pairs):
             continue
-        if pairs[y+34:y+37, x].max() < .68:
-            continue
         upper = marks[y-35:y-33, x].max()
         lower = marks[y+69:y+72, x].max()
-        if upper > .60 and lower > .60 and marks[y-70:y-68,x].max() > .60:
-            return int(y),int(x),gray
-    return None
+        if min(upper,lower,marks[y-70:y-68,x].max()) <= .60:
+            continue
+        match = int(y),int(x),gray
+        if pairs[y+34:y+37, x].max() >= .68:
+            return match
+        # 两行 ×2 也可能在第 2、3 行。保留旧排列优先，只有数字确认为珍藏档才认新排列。
+        if (alternate is None and pairs[y-36:y-33,x].max()>=.68
+                and marks[y+34:y+37,x].max()>.60 and reward_tier(match)==2):
+            alternate = match
+    return alternate
 
 
 def glow_visible(scene: Image.Image) -> bool:
@@ -195,13 +201,18 @@ def chest_reward(image: Image.Image) -> bool:
 
 
 def reward_tier(match: tuple[int,int,np.ndarray]) -> int | None:
-    # 实测排列为晶体、盎司、两行 ×2、声望。比对首位数字和紧跟的 0。
+    # 两种排列都以第 3 行 ×2 为中心。盎司比 ×2 多出紧跟首位数字的 0。
     y,x,gray = match
     if y < 70 or x+30 > gray.shape[1] or y+85 > gray.shape[0]:
         return None
     def glyph(row: int, col: int) -> np.ndarray:
         a = np.maximum(gray[row+2:row+14,col:col+8]-145,0)
         return a / max(160,float(np.linalg.norm(a)))
+    def four(row: int) -> bool:
+        # 宋体 4 的竖画很像 1。另核对左侧横画与下方空白，不能仅凭两行首位相似。
+        digit = gray[row+2:row+14,x+11:x+20]
+        return (digit[7:9,1:4].mean()-digit[9:11,1:4].mean()>55
+                and digit[1:11,4:].mean(axis=0).max()>155)
     first,coins,rep = [y-70,y-35,y+70]
     one,two,zero = range(3)
     def score(row: int, digit: int, pos: int = 13) -> float:
@@ -217,17 +228,23 @@ def reward_tier(match: tuple[int,int,np.ndarray]) -> int | None:
         norm = np.maximum(160,np.linalg.norm(windows,axis=(-2,-1)))
         return max(float((np.einsum('ijkl,kl->ij',windows,digit_map[digit])/norm).max())
                    for digit_map in (DIGITS,SOFT_DIGITS))
-    if min(score(coins,zero,21),score(rep,zero,21)) < .74:
+    if score(rep,zero,21) < .74:
         return None
-    if min(score(coins,one),score(rep,one)) > .86 and score(first,zero,21)<.68:
+    alternate = score(coins,zero,21)<.74
+    if alternate:
+        coins = y+35
+        if score(coins,zero,21)<.74:
+            return None
+    elif min(score(coins,one),score(rep,one)) > .86 and score(first,zero,21)<.68:
         return 0
     if score(first,zero,21) < .74:
         return None
-    if min(score(first,one),score(coins,two),score(rep,two)) > .85:
+    if not alternate and min(score(first,one),score(coins,two),score(rep,two)) > .85:
         return 1
     same = float((glyph(coins,x+13)*glyph(rep,x+13)).sum())
-    if score(first,two)>.86 and same>.85 and max(score(coins,one),score(coins,two))<.80:
-        return 2
+    if score(first,two)>.86 and same>.85:
+        if (not alternate and max(score(coins,one),score(coins,two))<.80) or (four(coins) and four(rep)):
+            return 2
     return None
 
 

@@ -3,12 +3,14 @@ from dataclasses import replace
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import time
 from PIL import Image, ImageDraw, ImageFont
 from preview_ui import create
+import capture
 from test_task_reader import sample
-from task_reader import Reader
+from task_reader import Reader, RegionCache
+from offline_ocr import OfflineOCR
 from task_tracker import Tracker, CHEST_ACTION, clean, chest_loot, STANDARD
 from atlas_data import BY_ID
 from locator import Fix
@@ -90,7 +92,9 @@ def replay(r,g,pose,events,expected,jitter=0,stop=''):
         if not reviewing:
             r.locator.last = far if jumped else pose
             return r.locator.last
-    def regions(covers,include_safe=False):
+    def regions(covers,include_safe=False,*,skip=()):
+        # 这里回放已读出的文字，实际采集范围另用 task_regions 检查。
+        assert 2 not in skip and 3 not in skip
         if current[3]:
             assert include_safe
         return current[:4 if include_safe else 3]
@@ -129,6 +133,79 @@ def stationary(r,g):
     print('PASS static minimaps, 1/2 review frames, teleport, blur, no templates, no duplicates')
 
 
+def scan_areas(r,g):
+    calls = []
+    def read(hwnd,pos,size,out,covers):
+        calls.append(out)
+        return Image.new('L',out)
+    def scan(pose):
+        r.fix,r.next_scan = pose,0.
+        calls.clear()
+        r.reader.submit.reset_mock()
+        r.schedule_scan(42,100.)
+        r.reader.submit.assert_called_once()
+        parts = r.reader.submit.call_args.args[0]
+        assert calls==[part.size for part in parts if part is not None]
+        return tuple(i for i,part in enumerate(parts) if part is not None)
+    def at(n):
+        s = r.plan.spots[n]
+        return Fix(round(s.x),round(s.y),0,.76)
+
+    with patch.object(r,'reader',Mock()),patch.object(r,'tracker',Tracker(r.plan.spots)) as t, \
+            patch.dict(g,gui=SimpleNamespace(GetForegroundWindow=lambda:42),HAS_TEMPLATES=False), \
+            patch.multiple(capture,game=lambda:(42,1920,1080,1.),read_region=read):
+        for key in ('BC0104','BC0105','BC0106','BC0107','FC0101'):
+            assert scan(at(BY_ID[key]))==(2,3),key
+            assert calls==[(340,474),(325,218)]
+        assert scan(POSE)==(2,3)
+        assert scan(Fix(1174,1556,339,.81))==(1,2,3)
+        assert 1 in scan(Fix(2093,1125,146,.79))
+        for n in r.plan.grid_near:
+            if not r.plan.spots[n].underground:
+                assert 1 in scan(at(n))
+        for n in t.puzzles:
+            with patch.object(r,'under',r.plan.spots[n].underground):
+                assert scan(at(n))[:3]==(0,1,2)
+                assert abs(r.next_scan-100.16)<1e-6
+        for pose in (Fix(1871,1622,0,.73),Fix(1856,1165,4,.654)):
+            assert scan(pose)[:3]==(0,1,2)
+        assert scan(at(BY_ID['LC1002']))==(0,1,2,3)
+        t.tracking(['市民差事 开箱快乐'],99.5,set())
+        assert t.last_goal and not t.current and scan(POSE)==(0,1,2,3)
+        t.tracking(['市民差事 开箱快乐'],99.8,set())
+        assert t.current==QIDS['ER0801'] and scan(POSE)==(0,1,2,3)
+    print('PASS actual crop calls, nearby chests, locks, paired grids, wall, scene and pending task title')
+
+
+def cache_slots():
+    cache = RegionCache()
+    parts = [Image.new('L',(32,32),120) for _ in range(4)]
+    old = [['旧任务'],['旧横幅'],['奖励'],['交互']]
+    skip,thumbs = cache.check(parts,1.)
+    cache.merge(parts,old,skip,thumbs,1.)
+    short = [None,None,*parts[2:]]
+    skip,thumbs = cache.check(short,1.1)
+    assert cache.merge(short,old,skip,thumbs,1.1)==[[],[],*old[2:]]
+    assert set(cache.slots)=={2,3}
+    skip,thumbs = cache.check(parts,1.2)
+    assert skip=={2,3}
+    assert cache.merge(parts,[['新任务'],[],[],[]],skip,thumbs,1.2)==[['新任务'],[],*old[2:]]
+    print('PASS full to chest-only to full within cache lifetime, no stale title or banner')
+
+
+def two_regions(reader):
+    parts = [None,None,sample((340,474),LOOT[:2]),sample((325,218),['开启宝箱'])]
+    reader.submit(parts,4)
+    windows,seq = reader.results.get(timeout=6)
+    assert seq==4 and reader.engine=='Windows'
+    offline = OfflineOCR()
+    for rows in (windows,offline.recognize(parts)):
+        assert rows[:2]==[[],[]] and CHEST_ACTION.search(clean(''.join(rows[3])))
+        assert chest_loot(rows[2])=={'晶体':10,'盎司':2000},rows
+    assert offline.recognize([None]*4)==[[],[],[],[]]
+    print('PASS Windows and ONNX retain reward and button slots with two omitted areas')
+
+
 def windows_ocr(r):
     r.save([])
     rd = Reader('Windows')
@@ -137,6 +214,7 @@ def windows_ocr(r):
         while rd.busy:
             assert not rd.failed and time.monotonic()<limit
             time.sleep(.02)
+        two_regions(rd)
         sizes = [(528,360),(760,380),(340,474),(325,218)]
         for i,lines in enumerate([frame('开启宝箱'),frame(loot=LOOT),frame(loot=LOOT)]):
             parts = [sample(size,rows) for size,rows in zip(sizes,lines)]
@@ -181,6 +259,8 @@ if __name__=='__main__':
     r,g,tmp = create()
     try:
         rules(r.plan.spots)
+        cache_slots()
+        scan_areas(r,g)
         stationary(r,g)
         windows_ocr(r)
         g['capture'].assert_not_called()

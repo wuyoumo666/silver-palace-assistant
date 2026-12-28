@@ -1736,6 +1736,16 @@
 
             <div class="setting-row">
               <div>
+                <div class="setting-name">漏记现场采集 <span id="debugStatus" role="status"></span></div>
+                <div class="setting-desc">仅本次运行。<span id="debugKey">游戏内按 F6、</span>点击保存、手动标记已收或补记时，将局部截图、坐标和未脱敏的 OCR 原文存到本机。可能含密码，请勿公开。</div>
+              </div>
+              <button class="btn sm" id="debugSave" disabled onclick="apiAction('save_debug_capture').catch(err => showToast(err.message))">保存最近 8 秒</button>
+              <button class="switch" id="debugSwitch" role="switch" aria-label="漏记现场采集" aria-checked="false" disabled
+                      onclick="apiAction('set_debug_capture', {enabled: !state.debugCapture}).catch(err => showToast(err.message))"></button>
+            </div>
+
+            <div class="setting-row">
+              <div>
                 <div class="setting-name">地图包与版本更新 <span class="tag blue" style="margin-left:6px">仅手动触发</span></div>
                 <div class="setting-desc" id="updateDesc">点「更新地图包」可拖入新版 Web.zip（需自行去原项目发布页下载，本工具与地图作者无合作关系）；平时绝不后台联网</div>
               </div>
@@ -1812,6 +1822,7 @@
     ocrPreferred: 'Windows',
     ocrEngine: 'Windows',
     ocrStats: {},
+    debugCapture: false,
     hdr: false,
     totalSpots: 1422,
     totalChests: 520,
@@ -1944,6 +1955,9 @@
     state.ocrPreferred = s.ocr_preferred || 'Windows';
     state.ocrEngine = s.ocr_engine || state.ocrPreferred;
     state.ocrStats = s.ocr_stats || {};
+    state.debugCapture = Boolean(s.debug_capture);
+    state.debugKey = s.debug_key;
+    state.debugStatus = s.debug_status;
     state.hdr = s.hdr;
     state.totalSpots = s.total_spots || 0;
     state.totalChests = s.total_chests || 1;
@@ -2048,6 +2062,12 @@
     setSw('regionSwitch', state.regionEnabled);
     setSw('chestsSwitch', state.chestsEnabled);
     setSw('gamepadSwitch', state.gamepadEnabled);
+    setSw('debugSwitch', state.debugCapture);
+    document.getElementById('debugSwitch').disabled = !liveBackend;
+    document.getElementById('debugSwitch').setAttribute('aria-checked', String(state.debugCapture));
+    document.getElementById('debugSave').disabled = !state.debugCapture;
+    document.getElementById('debugKey').textContent = state.debugCapture && !state.debugKey ? 'F6 不可用。' : '游戏内按 F6、';
+    document.getElementById('debugStatus').textContent = state.debugStatus || '';
     setSw('hudLockSwitch', state.hudLock);
     const scalePct = Math.round((state.hudScale || 1.0) * 100);
     const alphaPct = Math.round((state.hudAlpha || 1.0) * 100);

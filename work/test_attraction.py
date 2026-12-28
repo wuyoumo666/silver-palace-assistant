@@ -90,7 +90,7 @@ def controller(r,g):
     blank = Image.new('L',real.size)
     ui = SimpleNamespace(GetForegroundWindow=lambda:42)
     parts = [None,None,Image.new('L',(340,474)),None]
-    with patch.dict(g,gui=ui,game=lambda:(42,3200,2000,1.66),task_regions=lambda *_:parts,
+    with patch.dict(g,gui=ui,game=lambda:(42,3200,2000,1.66),task_regions=lambda *_,skip=():parts,
                     capture=lambda **kw:strip,chest_scene=lambda *_:None),patch('time.monotonic') as clock:
         for i in range(6):
             clock.return_value = 100+i*.31

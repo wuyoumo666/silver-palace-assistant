@@ -169,6 +169,29 @@ def delayed_street(spots):
     print('PASS MB0106 measured typos and delay, conflicting coins, late package and changed position')
 
 
+def reward_gaps(spots):
+    # 实测偏移。遮掉第一个声望增量，迫使合流跨过空栏和两次 8px 外的定位。
+    pose = Fix(1921,588,339,.713)
+    edge = [Fix(1923,589,336,.753),Fix(1924,589,309,.771),Fix(1925,588,315,.751)]
+    back = Fix(1925,587,324,.728)
+    t = Tracker(spots)
+    n = t.near_street(pose,False)
+    assert n and t.street[n].category=='邮筒' and t.near_street(edge[1],False) is None
+    def attempt(gap,end=2.02):
+        t.reset()
+        for at in (.5,.75):
+            assert not t.feed(frame(),pose,False,at,set())
+        assert not t.feed(frame(FIRST[:2]),pose,False,1.,set())
+        for i,p in enumerate(gap):
+            assert not t.feed(frame(),p,False,1.26+i*.25,set())
+        return t.feed(frame(['声望x10']),back,False,end,set())
+    assert attempt(edge)[0]==n
+    assert not attempt(edge+[back],2.25)
+    assert not attempt([replace(edge[1],x=1930)])
+    assert not attempt(edge,4.01)
+    print('PASS measured mailbox drift, three empty frames, departure and original timeout')
+
+
 def package_run(spots):
     for code in ('LP0707','LP1003','LP0110'):
         n = BY_ID[code]
@@ -339,6 +362,31 @@ def puzzle_banners(spots):
     print('PASS synthetic completion banners at',count,'puzzle points, weak/adjacent/covered/task-only guards')
 
 
+def puzzle_fade(spots):
+    p = Fix(1228,474,18,.605)
+    weak = replace(p,score=.57)
+    loot = [r'反应釜品体\10','盎司x2000','万物研究x2','蓝钢书签x2']
+    t = Tracker(spots)
+    n = t.near_puzzle('重现街景',p,False)
+    assert n
+    def attempt(title,drift):
+        t.reset()
+        frames = [(p,label,[]) for label in title]+[(weak,'',loot)]*drift
+        frames += [(p,label,loot) for label in ('重现街','现街景','普通任务','普通任务')]
+        hits = []
+        for i,(fix,label,rows) in enumerate(frames):
+            result = t.feed(([label],[],rows),fix,False,10+i*.22,set())
+            if result:
+                assert i==len(frames)-1
+                hits.append(result[0])
+        return hits
+    assert attempt(['0重现街','0现街景'],2)==[n]
+    assert not attempt(['重现街景']*2,3)
+    for label in ('前往重现街景','重现街景失败','重现街景任务','重现'):
+        assert not attempt([label]*2,0)
+    print('PASS truncated puzzle titles, brief weak fixes, reward overlap and unrelated task text')
+
+
 if __name__=='__main__':
     r,g,tmp = create()
     try:
@@ -346,9 +394,11 @@ if __name__=='__main__':
         cadence(r,g)
         mailbox(r,g)
         delayed_street(r.plan.spots)
+        reward_gaps(r.plan.spots)
         package_run(r.plan.spots)
         wall(r.plan.spots)
         puzzle_banners(r.plan.spots)
+        puzzle_fade(r.plan.spots)
         street_scene(r.plan.spots)
         save_and_restore(r,g)
     finally:

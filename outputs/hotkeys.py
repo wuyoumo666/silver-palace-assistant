@@ -13,6 +13,11 @@ from gamepad import KEYS, MOUSE, MODS, HOLD
 HEADER = struct.calcsize('@IIPP')
 MOUSE_DOWN = {4:0x10, 5:0x40, 6:0x100}
 INSTANT = ('map','detail','skip','view')
+F6 = 0x75
+
+
+def debug_key_available(pad) -> bool:
+    return pad.desktop and all(code&255 != F6 for code in pad.bindings['键盘'].values())
 
 class RawDevice(ct.Structure):
     _fields_ = [('page',wt.USHORT),('usage',wt.USHORT),('flags',wt.DWORD),('target',wt.HWND)]
@@ -234,7 +239,7 @@ class Hotkeys:
             r.ui.navigate(move)
             return 'break'
 
-    def instant(self) -> bool:
+    def instant(self, debug_key: bool = False) -> bool:
         play = self.r.play
         now = time.monotonic()
         while self.action_pulses:
@@ -246,6 +251,11 @@ class Hotkeys:
             if mods==0x400 and code not in table.values():
                 code = vk
             hits = [a for a in INSTANT if table[a]==code]
+            if debug_key and vk==F6 and not mods and play.hwnd and gui.GetForegroundWindow()==play.hwnd:
+                self.last_action_by_vk[vk] = at
+                self.ready = False
+                self.r.save_debug_capture('F6')
+                return True
             if len(hits)==1 and play.hwnd and gui.GetForegroundWindow()==play.hwnd:
                 self.last_action_by_vk[vk] = at
                 self.ready = False
@@ -273,6 +283,9 @@ class Hotkeys:
         def extra(table):
             return tuple(sorted({table[a]&255 for a in INSTANT if table[a]})) if active and in_game else ()
         buttons,keyboard = extra(ms),extra(kb)
+        debug_key = active and in_game and getattr(r,'debug_capture',None) is not None and debug_key_available(pad)
+        if debug_key:
+            keyboard += (F6,)
         owner = (r.play.hwnd if in_game else r.play.panel()) if (mouse or buttons or keyboard) else 0
         self.watch_menu(mouse,owner,buttons,keyboard)
         if not active:
@@ -285,10 +298,12 @@ class Hotkeys:
                 r.report('鼠标菜单：请求展开' if in_game else '鼠标菜单：请求回游戏')
             r.play.toggle()
             return
-        if in_game and self.action_pulses and self.instant():
+        if in_game and self.action_pulses and self.instant(debug_key):
             return
         candidates = [(code,a) for table in pad.bindings.values() for a,code in table.items()
                       if code and (in_game or a=='menu') and code not in (self.registered,mouse)]
+        if debug_key:
+            candidates.append((F6,'debug'))
         if not candidates:
             return
         held = [pair for pair in candidates if down(pair[0]&255)]
@@ -307,6 +322,13 @@ class Hotkeys:
             self.ready = False
             return
         action = matches[0]
+        if action=='debug':
+            self.ready = False
+            now = time.monotonic()
+            if now-self.last_action_by_vk.get(F6,-1.)>=.22 and gui.GetForegroundWindow()==r.play.hwnd:
+                self.last_action_by_vk[F6] = now
+                r.save_debug_capture('F6')
+            return
         if action=='menu':
             self.ready = False
             r.play.toggle()

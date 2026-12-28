@@ -46,10 +46,14 @@ class RegionCache:
     def _thumb(self, part: Image.Image) -> np.ndarray:
         return np.asarray(part.resize(self.THUMB, Image.Resampling.BOX), dtype=np.int16)
 
-    def check(self, parts: list[Image.Image], now: float) -> tuple[set[int], dict[int, np.ndarray | bytes]]:
+    def check(self, parts: list[Image.Image | None], now: float) -> tuple[set[int], dict[int, np.ndarray | bytes]]:
         skip: set[int] = set()
         thumbs: dict[int, np.ndarray | bytes] = {}
         for index, part in enumerate(parts):
+            if part is None:
+                # 本帧没采集的区域不能当成画面未变化，也不能在恢复扫描时沿用旧字。
+                self.slots.pop(index, None)
+                continue
             cached = self.slots.get(index)
             if index in self.EXACT_REGIONS:
                 raw = part.tobytes()
@@ -66,11 +70,13 @@ class RegionCache:
                 skip.add(index)
         return skip, thumbs
 
-    def merge(self, parts: list[Image.Image], fresh: list[list[str]], skip: set[int],
+    def merge(self, parts: list[Image.Image | None], fresh: list[list[str]], skip: set[int],
               thumbs: dict[int, np.ndarray | bytes], now: float) -> list[list[str]]:
         merged: list[list[str]] = []
         for index, part in enumerate(parts):
-            if index in skip and index in self.slots:
+            if part is None:
+                merged.append([])
+            elif index in skip and index in self.slots:
                 merged.append(list(self.slots[index][2]))
             else:
                 lines = fresh[index] if index < len(fresh) else []
@@ -114,6 +120,26 @@ def enhance(part: Image.Image, scale: float = 1.) -> Image.Image:
     else:
         result = standard_contrast(part)
     return result.resize((round(part.width*scale),round(part.height*scale)))
+
+
+def reward_region(part: Image.Image) -> Image.Image:
+    # 归一化后的五行奖励，数量列每隔 42 像素有一枚亮乘号。其他排版保持整栏识别。
+    if part.size!=(340,474):
+        return enhance(part,1.8)
+    for y in range(124,293,42):
+        low,high = part.crop((267,y-8,287,y+9)).getextrema()
+        if high<165 or high-low<90:
+            return enhance(part,1.8)
+    # 图标和过长的间隔会让 Windows 抛掉短名称（尤其是声望），或把数量排到上一行。
+    region = part.crop((152,104,336,314))
+    for y in range(0,210,42):
+        band = region.crop((0,y,184,y+42))
+        label = band.crop((0,8,111,33)).point([0]*165+[255]*91).getbbox()
+        if label and label[2]<99:
+            start = label[2]+1
+            region.paste(0,(start,y,184,y+42))
+            region.paste(band.crop((111,0,184,42)),(start,y))
+    return standard_contrast(region,1.8)
 
 
 def read_lines(proc,region: Image.Image) -> list[str]:
@@ -297,20 +323,23 @@ def review_hud(proc,index: int,part: Image.Image,region: Image.Image,rows: list[
     return rows
 
 
-def recognize(proc,parts,skip: set[int] | None = None,parcels: ParcelReader | None = None) -> list[list[str]]:
+def recognize(proc,parts,skip: set[int] | None = None,parcels: ParcelReader | None = None,
+              raw: list[list[str]] | None = None) -> list[list[str]]:
     # Windows 在大面积留白处可能把行框上移。各区分开读，防止首行被分错区。
     skipped = skip or ()
     lines = []
     for index,part in enumerate(parts):
-        low,high = (0,0) if index in skipped else part.getextrema()
+        low,high = (0,0) if part is None or index in skipped else part.getextrema()
         if low==high:
             lines.append([])
             continue
-        scale = 2.2 if index==3 else 1.8 if index==2 else 1.
+        scale = 2.2 if index==3 else 1.
         if index==1 and sum(part.histogram()[140:])>.38*part.width*part.height:
             scale = 1.25
-        region = enhance(part,scale)
+        region = reward_region(part) if index==2 else enhance(part,scale)
         text = read_lines(proc,region)
+        if raw is not None:
+            raw[index] = text
         lines.append(review_hud(proc,index,part,region,text,parcels) if index>=2 else text)
     return lines
 
@@ -379,12 +408,12 @@ class Reader:
                 read_lines(proc,sample)
                 self.deadline = 0.
                 self.engine = 'Windows'
-                def read(parts,skip):
+                def read(parts,skip,raw):
                     if len(skip)==len(parts):
                         return [[] for _ in parts]
                     self.deadline = time.monotonic()+1.4
                     try:
-                        return recognize(proc,parts,skip,self.parcels)
+                        return recognize(proc,parts,skip,self.parcels,raw)
                     finally:
                         self.deadline = 0.
                 self._process(read)
@@ -402,20 +431,25 @@ class Reader:
                 self.pending = self.jobs.get()
             if self.pending is None or self.closed:
                 break
-            parts,meta = self.pending
+            parts,meta,trace = self.pending
             if seen_epoch != self._cache_epoch:
                 self.cache.clear()
                 seen_epoch = self._cache_epoch
             started = time.monotonic()
             skip, thumbs = self.cache.check(parts, started)
-            fresh = read(parts, skip)
+            raw = [[] for _ in parts] if trace is not None else None
+            fresh = read(parts, skip, raw)
             lines = self.cache.merge(parts, fresh, skip, thumbs, time.monotonic())
             self.stats['frames'] += 1
-            self.stats['regions'] += len(parts)
+            self.stats['regions'] += len(thumbs)
             self.stats['skipped'] += len(skip)
-            self.stats['ms_total'] += (time.monotonic() - started) * 1000
+            ms = (time.monotonic() - started) * 1000
+            self.stats['ms_total'] += ms
+            if trace is not None:
+                trace.update(status='done', engine=self.engine, ms=round(ms,2),
+                             cached=sorted(skip), raw=raw, lines=lines)
             self.pending = None
-            del parts
+            del parts,trace,raw
             if not self.closed:
                 self.results.put((lines,meta))
 
@@ -425,9 +459,9 @@ class Reader:
         parcels = ParcelReader(offline.rec,offline.chars)
         self.parcels = parcels
         self.engine = 'ONNX'
-        def read(parts,skip):
-            rows = offline.recognize(parts,skip)
-            if len(parts)>2 and 2 not in skip:
+        def read(parts,skip,raw):
+            rows = offline.recognize(parts,skip,raw)
+            if len(parts)>2 and parts[2] is not None and 2 not in skip:
                 checked = parcels.review(parts[2],rows[2])
                 if checked is not None:
                     rows[2] = checked
@@ -454,10 +488,10 @@ class Reader:
             self.pending = None
             self.proc = None
 
-    def submit(self,parts,meta):
+    def submit(self,parts,meta,trace: dict | None = None):
         if not (self.busy or self.failed or self.closed):
             self.busy = True
-            self.jobs.put((parts,meta))
+            self.jobs.put((parts,meta,trace))
 
     def close(self):
         self.closed = True
