@@ -69,7 +69,7 @@ class Planner:
         self.pinned: int | None = None
 
     def nearby_grids(self) -> dict[int,int]:
-        # 只给同层且位置重合的精工箱显示电网按钮，两个点位仍需分别确认。
+        # 只给同层且位置重合的精工箱显示电网按钮。
         pairs = {}
         for n,box in self.spots.items():
             if box.category!='精工' or 'z' not in INFO.get(n,{}):
@@ -101,8 +101,13 @@ class Planner:
             elif 'z' not in a or 'z' not in b or abs(a['z']-b['z'])>150:
                 continue
             pairs[n] = k
-        # 只做导航推荐，排除多个机关指向一只箱子的情况。
+        # 排除多个机关指向一只箱子的情况。
         return {n:k for n,k in pairs.items() if list(pairs.values()).count(k)==1}
+
+    def merged_mechanisms(self, chests: bool) -> set[int]:
+        if not chests or '精工' not in self.selected:
+            return set()
+        return self.rewards.keys() - {self.pinned}
 
     def gap(self, a: int, b: int) -> float:
         p,q = self.spots[a],self.spots[b]
@@ -164,12 +169,14 @@ class Planner:
         if reliable:
             self.best = min(self.best,distances[self.route[0]])
 
-    def targets(self, fix: Fix, hidden: set[int], under: bool, just_deferred: int | None = None) -> list[tuple]:
-        key = (frozenset(self.selected),under,self.prefer,self.enabled)
+    def targets(self, fix: Fix, hidden: set[int], under: bool, just_deferred: int | None = None,
+                *, chests: bool = True) -> list[tuple]:
+        key = (frozenset(self.selected),under,self.prefer,self.enabled,chests)
         if key != self.signature:
             self.signature = key
             self.route.clear()
             self.skipped.clear()
+        hidden = hidden | self.merged_mechanisms(chests)
         dist = {n:math.hypot(s.x-fix.x,s.y-fix.y) for n,s in self.spots.items()
                 if s.underground==under and s.category in self.selected and n not in hidden}
         if not dist:

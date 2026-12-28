@@ -144,15 +144,15 @@ def replay():
         press('mark',26,.35)
         assert not r.done
         press('mark',27,1.12)
-        assert r.done==[box] and grid not in r.done
+        assert r.done==[grid,box] and r.linked=={grid} and not r.history
         play.check(0,28.5)
         play.check(pad.keys['undo'],28.6)
         play.focus(None)
         play.focus(42)
         play.check(pad.keys['undo'],30)
-        assert r.done==[box]
+        assert r.done==[grid,box]
         press('undo',31,1.05)
-        assert not r.done and box in r.keep
+        assert not r.done and not r.linked and box in r.keep
         press('skip',33)
         assert r.boxes[0][1]!=box and not r.done
         for i,mode in enumerate(('仅箭头','隐藏','精简')):

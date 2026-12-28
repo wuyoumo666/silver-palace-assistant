@@ -33,6 +33,7 @@ PROFILE_FILES = (
     'respawn.json',
     'keep_visible.json',
     'auto_records.json',
+    'linked_mechanisms.json',
     'quest_state.json',
     'gucia_extra.json',
 )

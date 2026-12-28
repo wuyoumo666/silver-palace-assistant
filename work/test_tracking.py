@@ -80,11 +80,16 @@ def puzzle_cards():
     assert not r.done
     text_event(['故障电网已关闭'],1.5)
     r.render()
+    assert not r.done and not r.history and not r.can_defer(box)
+    assert r.atlas.guide==grid and r.atlas.target==box and box not in r.inferred
+    # 玩家主动确认电网仍可单独记录，并切到宝箱。
+    r.confirm(grid)
+    r.render()
     assert r.done==[grid] and p.pinned==box and r.atlas.target==box and box not in r.inferred
     assert '电网已关 · 宝箱待开' in labels()
     assert len(p.rewards)==len(p.mechanisms)==47
     assert sum(k in p.grids for k in p.rewards)==33
-    print('PASS live paired guide, automatic grid completed, selects only the chest, all 47 unique suggestions')
+    print('PASS live paired guide, waits for chest, manual grid still selects chest, all 47 unique suggestions')
     r.manual(pose)
     r.restore(grid)
     missing=real=0
@@ -142,10 +147,10 @@ def live_tasks():
     click(528,89)
     assert '记录与恢复' in labels() and labels().count('找回')==4
     click(535,125+3*56+25)
-    assert r.done==[box] and r.inferred==[103045,110139]
+    assert r.done==[grid,box] and r.inferred==[103045,110139]
     for ts in (11.5,12):
         text_event(['开箱快乐','任务完成'],ts,[],['声望 ×200'])
-    assert r.done==[box]
+    assert r.done==[grid,box]
     click(530,125+2*56+25)
     assert not r.done and box in r.keep and len(r.history)==2
     click(532,145)

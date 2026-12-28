@@ -60,7 +60,7 @@ if __name__ == '__main__' and BASE == LIBRARY:
     (DATA_DIR / 'library-user').mkdir(exist_ok=True)
 
 from diagnostics import RecognitionLog, build_diagnosis, export_diagnosis
-from extras import (APP_VERSION, RESPAWN_HOURS, RespawnStore, ProfileStore,
+from extras import (APP_VERSION, RESPAWN_HOURS, RespawnStore, ProfileStore, _atomic_write,
                     encode_share_code, decode_share_code, check_update)
 from task_reader import Reader
 from task_tracker import LOCAL, PROMPT_RADIUS, Tracker
@@ -209,6 +209,8 @@ class Radar:
         self.ui = Desk(self)
         self.password = ''
         self.extra_path = SAVE.with_name('gucia_extra.json')
+        self.linked_path = SAVE.with_name('linked_mechanisms.json')
+        self._last_backup = 0.0
         self.load_quests()
         self.inferred = json.loads(AUTO.read_text('utf8')) if AUTO.exists() else []
         self.keep_path = SAVE.with_name('keep_visible.json')
@@ -243,7 +245,6 @@ class Radar:
                         self.plan.selected = valid
             except (OSError, ValueError, TypeError):
                 pass
-        self._last_backup = 0.0
         self.respawns = RespawnStore(SAVE.with_name('respawn.json'))
         self.profiles = ProfileStore(SAVE.parent)
         self.web_panel = None
@@ -314,6 +315,10 @@ class Radar:
     def observer(self) -> Observer:
         return Observer(self.city,self.points,self.report)
 
+    @property
+    def chests_visible(self) -> bool:
+        return not self.live or self.pad.chests
+
     def report(self, reason: str, *ids: int):
         if self.live:
             self.diagnostics(reason,*ids)
@@ -382,6 +387,8 @@ class Radar:
         self.done.extend(BY_ID[k] for k in sorted(legacy) if BY_ID[k] not in self.done)
         self.extra -= legacy
         self.legacy_quests = bool(legacy)
+        self.linked = set(json.loads(self.linked_path.read_text('utf8'))) if self.linked_path.is_file() else set()
+        self.write_progress(self.done,loading=True)
         self.book = QuestPanel(self,SAVE)
 
     def reload_profile_state(self) -> None:
@@ -930,23 +937,36 @@ class Radar:
         except (OSError,ValueError) as exc:
             messagebox.showwarning('进度操作失败',str(exc),parent=self.root)
 
+    def write_progress(self, items: list[int], *, loading: bool = False) -> None:
+        # 只把随箱补上的机关纳入联动撤销，保留独立手标、导入或识别的机关。
+        done = set(items)
+        pairs = {m for m,b in self.plan.rewards.items() if b in done}
+        missing = pairs - done
+        linked = (self.linked & pairs) | missing
+        if loading and not missing:
+            self.linked = linked
+            return
+        old = set(self.done)
+        if loading or old-done or len(done-old)>=2:
+            self.backup_progress(force=True)
+        elif done!=old and len(old)>=5:
+            self.backup_progress()
+        # 撤销快捷键按末尾编号找回，保留原顺序和最后一次实际操作。
+        confirmed = sorted(missing)+items
+        _atomic_write(SAVE,confirmed)
+        self.done = confirmed
+        if linked!=self.linked:
+            _atomic_write(self.linked_path,sorted(linked))
+            self.linked = linked
+
     def save(self, items: list[int], inferred=False, source:str=''):
         old = self.inferred if inferred else self.done
         changed = set(old)^set(items)
-        if not inferred and changed and SAVE.is_file():
-            removed = set(old) - set(items)
-            if removed or len(changed) >= 2:
-                self.backup_progress(force=True)
-            elif len(old) >= 5:
-                self.backup_progress(force=False)
-        path = AUTO if inferred else SAVE
-        tmp = path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(items), 'utf8')
-        tmp.replace(path)
         if inferred:
+            _atomic_write(AUTO,items)
             self.inferred = items
         else:
-            self.done = items
+            self.write_progress(items)
             if self.legacy_quests:
                 tmp = self.extra_path.with_suffix('.tmp')
                 tmp.write_text(json.dumps(sorted(self.extra)),'utf8')
@@ -965,6 +985,8 @@ class Radar:
             self.history = history
 
     def restore(self,num:int):
+        if num in self.linked:
+            num = self.plan.rewards[num]
         if num in self.observer.tiers:
             self.restore_chest(num)
         elif num in self.done:
@@ -989,7 +1011,9 @@ class Radar:
         if num in self.inferred:
             self.save([n for n in self.inferred if n!=num],True)
         if num in self.done:
-            self.save([n for n in self.done if n!=num])
+            mech = self.plan.mechanisms.get(num)
+            remove = {num,mech} if mech in self.linked else {num}
+            self.save([n for n in self.done if n not in remove])
         self.reset_scan()
         self.diagnostics('撤销：保留宝箱，仍可凭新奖励确认',num)
         self.plan.skipped.discard(num)
@@ -1380,11 +1404,12 @@ class Radar:
         street = self.tracker.near_street(self.fix,self.under)
         wall = self.tracker.near_puzzle('墙壁上的游戏',self.fix,self.under)
         scene = self.tracker.near_puzzle(None,self.fix,self.under)
-        lock,ids = None,()
+        lock,ids,festival = None,(),None
         if self.pad.chests and not self.under:
             lock = self.tracker.near_lock(self.fix,False)
-            ids = self.tracker.near_chests(self.fix,False) or self.tracker.reward_ids(self.fix)
-        target = next((n for n in (street,wall,scene,lock,*ids) if n is not None and n not in self.done
+            ids = self.tracker.reward_ids(self.fix)
+            festival = self.tracker.near_festival(self.fix,False)
+        target = next((n for n in (street,wall,scene,lock,*ids,festival) if n is not None and n not in self.done
                        and n not in self.tracker.suppressed),None)
         if target is None and street is None:
             ahead = self.tracker.near_street(self.fix,self.under,approach=True)
@@ -1402,7 +1427,8 @@ class Radar:
         t,fix = self.tracker,self.fix
         if self.under or not fix or fix.score<.60 or t.current or t.last_goal or t.last_event:
             return ()
-        if t.wall or t.scene or self.fast_target in t.puzzles or t.street_watch or t.package_entry:
+        if (t.wall or t.scene or self.fast_target in t.puzzles or self.fast_target in t.festivals
+                or t.street_watch or t.package_entry):
             return ()
         boxes = ids + (t.chest[0] if t.chest else ()) + (t.watch.ids if t.watch else ())
         locked = lock is not None or t.lock is not None
@@ -1454,6 +1480,8 @@ class Radar:
                     tier = strip_tier(parts[2])
                 if tier is not None:
                     effect = opening_effect(chest_scene(focus,covers))
+            elif HAS_TEMPLATES and self.fast_target in self.tracker.festivals:
+                tier = strip_tier(parts[2])
             meta = (now,focus,self.scan_session,self.fix,self.under,tier,effect)
             if self.debug_capture is not None:
                 trace = self.debug_capture.scan(self,parts,strip,meta,lock,ids)
@@ -1475,6 +1503,8 @@ class Radar:
             self.record_event(*event)
 
     def record_event(self,n: int,source: str) -> None:
+        if self.pad.chests and n in self.plan.rewards and self.plan.rewards[n] not in self.done:
+            return
         self.notice = '奖励已记' if n in self.tracker.chests else self.plan.spots[n].category+'已记'
         self.reward_until = time.monotonic()+3
         self.confirm(n,source)
@@ -1705,12 +1735,13 @@ class Radar:
         self.ui.point()
         hidden = set(self.done)
         hidden.update(self.book.blocked(set(self.done)))
-        if self.live and not self.pad.chests:
+        if not self.chests_visible:
             hidden.update(self.plan.chests)
         if self.filtering:
             hidden.update(self.inferred)
         hidden.update(self.respawns.hidden_ids())
-        self.boxes = self.plan.targets(self.fix,hidden,self.under,self.deferred_head) if self.fix else []
+        self.boxes = self.plan.targets(self.fix,hidden,self.under,self.deferred_head,
+                                       chests=self.chests_visible) if self.fix else []
         if self.deferred_head is not None:
             if (self.boxes and self.boxes[0][1]!=self.deferred_head and self.deferred_head in self.deferred
                     and self.live and self.hud and self.play.mode!='隐藏' and not self.reward_active()):
@@ -1979,8 +2010,9 @@ class Radar:
             pts.append(pos)
         self.cv.create_line(*map(self.p, (*pts[0], *pts[1])), fill='#111114', width=self.p(3.6), dash=(4, 3))
         self.cv.create_line(*map(self.p, (*pts[0], *pts[1])), fill='#e4abff', width=self.p(2), dash=(4, 3))
-        px, py = pts[1]
-        self.cv.create_oval(*map(self.p, (px - 5, py - 5, px + 5, py + 5)), outline='#e4abff', width=self.p(1.6))
+        if partner not in self.plan.merged_mechanisms(self.chests_visible):
+            px, py = pts[1]
+            self.cv.create_oval(*map(self.p, (px - 5, py - 5, px + 5, py + 5)), outline='#e4abff', width=self.p(1.6))
 
     def route_line(self, view: View):
         previous = None

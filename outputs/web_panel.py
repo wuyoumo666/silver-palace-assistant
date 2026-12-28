@@ -96,9 +96,10 @@ def build_map_data(r, underground: bool = False) -> dict:
     inf_set = set(r.inferred)
     respawn_set = r.respawns.hidden_ids()
     selected = r.plan.selected
+    merged = r.plan.merged_mechanisms(r.chests_visible)
     points = []
     for sid, sp in r.plan.spots.items():
-        if bool(sp.underground) != bool(underground):
+        if sid in merged or bool(sp.underground) != bool(underground):
             continue
         if sp.category not in selected and sid != r.plan.pinned:
             continue
@@ -125,7 +126,7 @@ def build_map_data(r, underground: bool = False) -> dict:
     route_pts = []
     for nid in r.plan.route[:16]:
         sp = r.plan.spots.get(nid)
-        if sp and bool(sp.underground) == bool(underground):
+        if sp and nid not in merged and bool(sp.underground) == bool(underground):
             route_pts.append([round(sp.x, 1), round(sp.y, 1)])
     # 机关 <-> 精工箱配对连线（仅显示两端至少有一端未收集的同层连线）
     pair_links = []

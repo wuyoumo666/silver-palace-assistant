@@ -90,7 +90,7 @@ class Atlas:
         close = r.boxes[0][0] * .75 <= 18
         eligible = spot.category in ('解谜', '密码箱')
         nearby = r.plan.mechanisms.get(target)
-        if not self.viewed and not self.floor and r.live and close and nearby and nearby not in r.done:
+        if not self.viewed and r.live and close and nearby and nearby not in r.done:
             self.guide = nearby
         elif target > 0 and not self.floor:
             self.guide = self.nearby_puzzle() if not self.viewed else self.guide
@@ -269,8 +269,9 @@ class Atlas:
         d, _, _ = offset(r.fix, self.entry)
         r.label(288, 271, f'入口 {self.entry}  ·  {distance(d)}', 12, p['text'], bold=True)
         if not self.zoom:
-            if spot.category in ('解谜', '密码箱'):
-                r.ui.button(425, 256, 90, 30, '图解步骤', partial(self.change_guide, self.target), 'link', 12, radius=10)
+            guide = self.target if spot.category in ('解谜', '密码箱') else r.plan.mechanisms.get(self.target)
+            if guide and guide not in r.done:
+                r.ui.button(425, 256, 90, 30, '图解步骤', partial(self.change_guide, guide), 'link', 12, radius=10)
             r.ui.area(293, 79, 306, 171, partial(setattr, self, 'entry_photo', not self.entry_photo), radius=14)
             if len(self.entries) > 1:
                 r.ui.button(519, 256, 85, 30, '换入口 ›', partial(self.press, 555, 270), 'on', 12, radius=15)
@@ -308,7 +309,8 @@ class Atlas:
         pic = self.show(self.floor, (cx, cy), (314, 436 if self.zoom else 190), crop, radius=0)
         if not pic:
             return
-        dots = [(n, v) for n, v in INFO.items() if v.get('floor') == self.floor and n not in r.done]
+        merged = r.plan.merged_mechanisms(r.chests_visible)
+        dots = [(n, v) for n, v in INFO.items() if v.get('floor') == self.floor and n not in r.done and n not in merged]
         for num, inf in sorted(dots, key=lambda item: item[0] == self.target):
             u, v = inf['xy']
             if not (x <= u <= x + w and y <= v <= y + h):

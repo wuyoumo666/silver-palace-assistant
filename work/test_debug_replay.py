@@ -1,4 +1,4 @@
-"""离线回放。参数可重复传入「现场目录 预期编号」，只读指定的局部图，进度写入临时目录。"""
+"""离线回放。可重复传入「现场目录 预期编号」，无奖励用 -。只读指定的局部图，进度写入临时目录。"""
 import json
 from pathlib import Path
 import sys
@@ -9,9 +9,10 @@ from PIL import Image
 from preview_ui import create
 from atlas_data import BY_ID
 from debug_capture import REGIONS
+from explore import Spot
 from locator import Fix
 from task_reader import Reader
-from task_tracker import BASIC, PRECIOUS, STANDARD, Tracker, chest_loot
+from task_tracker import BASIC, PRECIOUS, STANDARD, Tracker, chest_loot, conflicting_loot
 
 
 def parser_checks():
@@ -25,8 +26,34 @@ def parser_checks():
     assert chest_loot(rows+['xl()'])==BASIC
     assert chest_loot(rows+['x40'])=={'晶体':5,'盎司':1000}
     assert chest_loot(['声望2/0',r'盎司\2000']) is None
+    assert chest_loot(['盎司x1000/'])=={'盎司':1000}
+    assert chest_loot(['盎司x1000/2000']) is None
     assert chest_loot([r'益司\1000','盎司x2000']) is None
+    for line in (r'盎 司 \ 0',r'盎 司 \ 10j0',r'盎 司 \ ] 000'):
+        assert chest_loot([line])=={'盎司':None}
+        assert chest_loot([line,'盎司×1000'])=={'盎司':1000}
+    for line in (r'声 望 \ I()',r'声 望 \ l()','声望xI()','产里x10','声里x10'):
+        assert chest_loot([line])=={'声望':10}
+    assert chest_loot(['反应釜晶体x0','声望 0'])=={'晶体':None,'声望':None}
+    assert chest_loot(['反应釜晶体x5盎司x1000声望x10'])==BASIC
+    assert conflicting_loot(chest_loot(['盎司x2000']),'基础')
     print('PASS reward aliases, split amounts, stray numbers, fractions and conflicts')
+
+
+def radius_checks():
+    n = BY_ID['BC0905']
+    t = Tracker({n:Spot(980,1165,'基础','基础宝箱',7,False,'')})
+    for score,radius in ((.45,6),(.59,6),(.60,8),(.72,8)):
+        assert t.reward_ids(Fix(980+radius,1165,0,score))==(n,)
+        assert not t.reward_ids(Fix(981+radius,1165,0,score))
+    assert not t.reward_ids(Fix(980,1165,0,.44))
+    edge = Fix(988,1165,0,.70)
+    blank = [[],[],[],[]]
+    paid = [[],[],['反应釜晶体x5','盎司x1000','研究x2','纸质书签x2','声望x10'],[]]
+    for i,rows in enumerate([blank,blank,blank[:3],paid[:3],paid,paid]):
+        assert not t.feed(rows,edge,False,1+i*.2,set())
+    assert t.feed(paid,edge,False,2.2,set(),0)[0]==n
+    print('PASS BC0905 radius 6/8, three-region continuation, no text-only credit at 8px')
 
 
 def replay(r,g,folder: Path,expected: str,source: str,reader: Reader | None):
@@ -52,6 +79,12 @@ def replay(r,g,folder: Path,expected: str,source: str,reader: Reader | None):
             r.apply_text(rows,r.fix,r.under,f['at'],f['tier'],f['effect'])
             if r.done and hit is None:
                 hit = i
+        if expected=='-':
+            record.assert_not_called()
+            assert not r.done and not r.history and not r.inferred and hit is None
+            assert json.loads(g['SAVE'].read_text('utf8'))==[]
+            print(source,folder.name,'no records /',len(frames),flush=True)
+            return
         record.assert_called_once()
     assert r.done==[BY_ID[expected]]==[row[0] for row in r.history] and not r.inferred
     assert json.loads(g['SAVE'].read_text('utf8'))==r.done
@@ -84,5 +117,6 @@ def run(args: list[str]):
 
 if __name__=='__main__':
     parser_checks()
+    radius_checks()
     if sys.argv[1:]:
         run(sys.argv[1:])

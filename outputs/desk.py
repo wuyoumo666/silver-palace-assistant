@@ -823,7 +823,8 @@ class Desk:
         manual = {row[0]:row for row in r.history if row[1]=='快捷补记'}
         auto = [row for row in reversed(r.history) if row[0] not in manual]
         auto += [[n, '旧版推测', ''] for n in reversed(r.inferred) if n not in prior]
-        other = [manual.get(n,[n,'手动、导入或旧版','']) for n in reversed(r.done) if n not in prior or n in manual]
+        other = [manual.get(n,[n,'手动、导入或旧版','']) for n in reversed(r.done)
+                 if n not in r.linked and (n not in prior or n in manual)]
         self.tile(22, 73, 252, 40, p['slot'], 20, tags='track')
         for i, (kind, title, group) in enumerate((('自动', '识别与推测', auto), ('其他', '手动与导入', other))):
             self.button(25 + 128 * i, 76, 118, 34, f'{title}  {len(group)}', partial(self.records, kind),
