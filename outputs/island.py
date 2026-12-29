@@ -328,7 +328,15 @@ class Island:
         self.label(d, x, z - 13, '−', 16, DIM, anchor='mm')
         return im
 
-    def map_image(self, r, rows: list) -> Image.Image:
+    @staticmethod
+    def map_rows(r) -> list:
+        rows = r.boxes[:3]
+        if r.atlas.entry:
+            dist, dx, dy = offset(r.fix, r.atlas.entry)
+            return [(dist, rows[0][1], dx, dy)]
+        return rows
+
+    def map_layout(self, r, rows: list) -> tuple[tuple[int,int],tuple,list,float]:
         fix, p = r.fix, self.p
         w, h = p(324), p(140)
         angle = math.radians(fix.angle)
@@ -340,6 +348,11 @@ class Island:
         zoom = p(55) / span
         k = 2 / zoom
         coeff = (k * c, k * s, 2 * fix.x - k * (c * w + s * h) / 2, -k * s, k * c, 2 * fix.y + k * (s * w - c * h) / 2, 0, 0)
+        return (w, h), coeff, points, zoom
+
+    def map_image(self, r, rows: list) -> Image.Image:
+        p = self.p
+        (w, h), coeff, points, zoom = self.map_layout(r, rows)
         im = r.streets.transform((w, h), Image.Transform.PERSPECTIVE, coeff,
                                  Image.Resampling.BILINEAR, fillcolor=BG)
         d = ImageDraw.Draw(im, 'RGBA')
@@ -382,10 +395,7 @@ class Island:
 
     def nearby(self, r, im, d) -> int:
         p = self.p
-        rows = r.boxes[:3]
-        if r.atlas.entry:
-            dist, dx, dy = offset(r.fix, r.atlas.entry)
-            rows = [(dist, rows[0][1], dx, dy)]
+        rows = self.map_rows(r)
         scene = self.map_image(r, rows)
         im.alpha_composite(scene, (p(14), p(4)))
         spot = r.plan.spots[rows[0][1]]

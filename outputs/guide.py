@@ -3,6 +3,7 @@ from functools import lru_cache
 import ctypes as ct
 import math
 import struct
+import threading
 import time
 import win32api
 import win32con as wc
@@ -297,6 +298,10 @@ def _build_shell(
     return out
 
 
+# 转向时只有箭头在转，保留一张收起态的空白底图即可。
+_header_shell = lru_cache(maxsize=1)(_build_shell)
+
+
 @lru_cache(maxsize=64)
 def _top_glint(span: int, thickness: int, alpha: int) -> Image.Image:
     """两端渐隐的 Apple 液态玻璃顶部微弧高光条。"""
@@ -493,7 +498,8 @@ def compose(
     fill_bot = (9, 12, 18, bot_a)
     glint_a = min(108, round(50 + 18 * p + max(0.0, pulse) * 380))
 
-    im = _build_shell(width, height, radius, stroke, fill_top, fill_bot, outline_top, outline_bot, glint_a)
+    shell = (width, height, radius, stroke, fill_top, fill_bot, outline_top, outline_bot, glint_a)
+    im = _header_shell(*shell).copy() if height == h and not pulse else _build_shell(*shell)
 
     # 纵深呼吸情绪光晕：直接复用已裁切圆角且含强度的局部缓存贴片，省去每帧蒙版与拷贝
     if width > h + 4:
@@ -628,6 +634,8 @@ class Guide:
         self.last_tick = 0.0
         self.last_map_body = 0.0
         self.last_map_fix = None
+        self._city_loader: threading.Thread | None = None
+        self._map_job = None
         # 方向箭头连续物理阻尼追踪
         self.shown_angle: float | None = None
         self.angle_target: float | None = None
@@ -650,6 +658,9 @@ class Guide:
     def hide(self):
         self._cancel_preview()
         self._timer.release()
+        if self._map_job is not None:
+            self.r.root.after_cancel(self._map_job)
+            self._map_job = None
         if self.job is not None:
             self.r.root.after_cancel(self.job)
             self.job = None
@@ -676,6 +687,7 @@ class Guide:
 
     def close(self):
         self.hide()
+        _header_shell.cache_clear()
         if self.surface:
             self.surface.close()
             self.surface = None
@@ -747,6 +759,24 @@ class Guide:
             return False
         return 0.34 <= pos[0] <= 0.66
 
+    def _map_ready(self, ui: Island) -> bool:
+        r = self.r
+        if 'city' in vars(r) or not (r.fix and r.boxes):
+            return True
+        size, coeff, _, _ = ui.map_layout(r, ui.map_rows(r))
+        if r.streets.tile_box(size, coeff) is not None:
+            return True
+        # 目标需要远景时提前解码底图。开图赶上加载时，主线程继续采样和显示方向。
+        if self._city_loader is None:
+            self._city_loader = threading.Thread(target=lambda: r.city, name='RadarMap', daemon=True)
+            self._city_loader.start()
+        return not self._city_loader.is_alive()
+
+    def _resume_map(self) -> None:
+        self._map_job = None
+        if self.r.play.peek == 'map':
+            self.r.update_guide()
+
     def _should_refresh_map_body(self, fix, now: float) -> bool:
         if self.body is None or self.last_map_fix is None:
             return True
@@ -769,6 +799,10 @@ class Guide:
         scale = min(2.0, max(0.75, min(w / 1760, h / 990) * user_scale))
         ui = Island(scale)
         mode = r.play.peek if r.play.peek == 'quest' or (r.fix and r.boxes) else None
+        if not self._map_ready(ui) and mode == 'map':
+            if self._map_job is None:
+                self._map_job = r.root.after(12, self._resume_map)
+            mode = None
         area = r.current_area() if text and r.play.mode != '仅箭头' and mode != 'quest' else ''
         key = (text, dx, dy, r.frame_rect, area, round(user_scale, 2))
         changed = key != self.key

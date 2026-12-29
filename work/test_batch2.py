@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / 'outputs'))
 sys.path.insert(0, str(ROOT / 'work'))
 
 from PIL import Image
+from atlas_data import picture_path
 from extras import (
     APP_VERSION,
     ProfileStore,
@@ -25,7 +26,8 @@ from extras import (
 from explore import MATERIALS
 from locator import Fix, Locator
 from preview_ui import create
-from web_panel import WebPanel
+from quests import QUESTS
+from web_panel import WebPanel, _map_jpeg_bytes, build_map_data
 
 
 def test_respawn_store():
@@ -162,6 +164,41 @@ def test_locator_motion_predict():
     print('PASS locator_motion_predict')
 
 
+def test_offline_map():
+    from unittest.mock import patch
+    r, g, tmp = create()
+    try:
+        r.plan.selected = set(r.plan.categories)
+        for under in (False, True):
+            data = build_map_data(r, under)
+            for p in data['points']:
+                key = p['code_id']
+                assert p['has_photo'] == bool(key and picture_path(key).is_file()), key
+            with patch.object(Path, 'is_file', side_effect=AssertionError('重复逐点查盘')):
+                assert build_map_data(r, under) == data
+
+        chest, quest = r.points[0][0], next(iter(QUESTS))
+        r.save([chest, quest])
+        r.restore(quest)
+        assert chest in r.done and quest not in r.done and quest not in r.keep
+        r.restore(chest)
+        assert not r.done and chest in r.keep
+        assert 'observer' not in vars(r) and 'city' not in vars(r)
+
+        # 导入版仅有 PNG，转码结果也应复用。
+        base = Path(tmp.name)
+        Image.new('RGBA', (42, 24), 'blue').save(base / 'city.png')
+        jpg = _map_jpeg_bytes(base)
+        with Image.open(io.BytesIO(jpg)) as im:
+            assert im.format == 'JPEG' and im.size == (42, 24)
+        assert _map_jpeg_bytes(base) is jpg
+        g['capture'].assert_not_called()
+        print('PASS offline map photos, no repeated file probes, cached JPEG, lightweight undo')
+    finally:
+        r.root.destroy()
+        tmp.cleanup()
+
+
 def test_web_panel_api():
     import threading
     r, g, tmp = create()
@@ -296,20 +333,27 @@ def test_web_panel_api():
         assert diag['ok'] and '白银之城 · 寻宝雷达' in diag['text']
 
         # 大地图接口：底图、点位（含 is_material/pair_links/quest_zones）、设起点、选中与标记收集、切层
-        jpg_bytes = call_with_pump(lambda: local.open(f'{base}/api/map.jpg?token={panel.token}', timeout=4).read())
+        with patch.object(panel, '_run_on_main', side_effect=AssertionError('底图不应阻塞主线程')):
+            jpg_bytes = call_with_pump(lambda: local.open(f'{base}/api/map.jpg?token={panel.token}', timeout=4).read())
         assert jpg_bytes[:2] == b'\xff\xd8'
         mdata = req_json('/api/map-data?under=0')
         assert mdata['ok'] and len(mdata['map']['points']) > 0
         assert 'pair_links' in mdata['map'] and 'quest_zones' in mdata['map']
         assert 'is_material' in mdata['map']['points'][0]
-        req_json('/api/action', {'action': 'set_origin', 'payload': {'x': 1200, 'y': 1000}})
+        with patch.object(panel, '_run_on_main', wraps=panel._run_on_main) as main:
+            req_json('/api/action', {'action': 'set_origin', 'payload': {'x': 1200, 'y': 1000}})
+            main.assert_called_once()
         assert r.fix and r.fix.x == 1200 and r.fix.y == 1000
         first_pt = mdata['map']['points'][0]['id']
         req_json('/api/action', {'action': 'choose_spot', 'payload': {'id': first_pt}})
         assert r.plan.pinned == first_pt
         req_json('/api/action', {'action': 'toggle_spot_done', 'payload': {'id': first_pt}})
         assert first_pt in r.done
+        req_json('/api/action', {'action': 'toggle_spot_done', 'payload': {'id': first_pt, 'done': True}})
+        assert first_pt in r.done and sum(row[0] == first_pt for row in r.history) == 1
         req_json('/api/action', {'action': 'toggle_spot_done', 'payload': {'id': first_pt}})
+        assert first_pt not in r.done
+        req_json('/api/action', {'action': 'toggle_spot_done', 'payload': {'id': first_pt, 'done': False}})
         assert first_pt not in r.done
         req_json('/api/action', {'action': 'toggle_layer', 'payload': {'underground': True}})
         assert r.under is True
@@ -323,7 +367,11 @@ def test_web_panel_api():
         req_json('/api/action', {'action': 'quest_step', 'payload': {'id': qid, 'step': 1}})
         req_json('/api/action', {'action': 'quest_mark', 'payload': {'id': qid}})
         assert qid in r.done
+        req_json('/api/action', {'action': 'quest_mark', 'payload': {'id': qid, 'done': True}})
+        assert qid in r.done and sum(row[0] == qid for row in r.history) == 1
         req_json('/api/action', {'action': 'quest_mark', 'payload': {'id': qid}})
+        assert qid not in r.done
+        req_json('/api/action', {'action': 'quest_mark', 'payload': {'id': qid, 'done': False}})
         assert qid not in r.done
 
         # 可视化改键：键盘与鼠标录入 + 恢复默认
@@ -417,7 +465,7 @@ def test_ingame_mouse_actions():
 
 def test_spring_island():
     from unittest.mock import patch
-    from guide import Spring, compose
+    from guide import Spring, compose, _header_shell
     from island import Island, header_mood, photo
     from PIL import Image
 
@@ -451,12 +499,22 @@ def test_spring_island():
     head = ui.header('已记录 · 精工宝箱   +1', 0, 0)
     prev = ui.header('旧港区 · 精工宝箱   约 36 米', 20, -30)
     badge, text_im, _, kind = ui.header_parts('已记录 · 精工宝箱   +1', 0, 0)
-    _, prev_text, _, _ = ui.header_parts('旧港区 · 精工宝箱   约 36 米', 20, -30)
+    prev_badge, prev_text, _, _ = ui.header_parts('旧港区 · 精工宝箱   约 36 米', 20, -30)
     assert kind == 'ok' and text_im is not None and prev_text is not None
     morphed = compose(head, None, 0.0, False, width_override=head.width + 20, pulse=0.04,
                       mood='ok', prev_head=prev, head_fade=0.5,
                       badge=badge, text_layer=text_im, prev_text=prev_text, centered_head=False)
     assert morphed.mode == 'RGBA' and morphed.width > head.width + 20
+
+    # 连续转向时不能把上一帧的箭头或进度环画进底图。
+    _header_shell.cache_clear()
+    first = compose(prev, None, 0., False, badge=prev_badge, text_layer=prev_text).tobytes()
+    turned = ui.header_parts('旧港区 · 精工宝箱   约 36 米', -20, 30)[0]
+    assert compose(prev, None, 0., False, badge=turned, text_layer=prev_text, hold_frac=.5).tobytes() != first
+    assert compose(prev, None, 0., False, badge=prev_badge, text_layer=prev_text).tobytes() == first
+    assert _header_shell.cache_info().hits == 2
+    assert compose(prev, None, 0., False, badge=prev_badge, text_layer=prev_text, bg_alpha=.55).tobytes() != first
+    assert _header_shell.cache_info().currsize == 1
 
     # 3. 竖屏预览图（若本地存在 LC0303.webp）应被柔焦铺成横框而非细长竖条
     with tempfile.TemporaryDirectory() as td:
@@ -596,6 +654,7 @@ if __name__ == '__main__':
     test_share_code()
     test_manual_update_check()
     test_locator_motion_predict()
+    test_offline_map()
     test_web_panel_api()
     test_ingame_mouse_actions()
     test_spring_island()

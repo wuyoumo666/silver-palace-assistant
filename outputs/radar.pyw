@@ -8,6 +8,11 @@ import time
 from pathlib import Path
 sys.dont_write_bytecode = True
 
+# 实时识别只用小向量。首次导入 NumPy 前限制 OpenBLAS 的工作区，保留用户指定的线程设置。
+if __name__ == '__main__' and not any(k in os.environ for k in (
+        'OPENBLAS_NUM_THREADS','OPENBLAS_DEFAULT_NUM_THREADS','GOTO_NUM_THREADS','OMP_NUM_THREADS')):
+    os.environ['OPENBLAS_NUM_THREADS'] = '1'
+
 try:
     from capture import (capture, capture_problem, game, game_window, gui, task_regions,
                          hud_bounds, screenshot_maps, chest_scene, hdr_enabled)
@@ -115,13 +120,13 @@ class LocationFrame:
 
 class LocationWorker:
     """定位器只在工作线程内使用。输入和输出各留最新一帧。"""
-    def __init__(self, city: Image.Image):
+    def __init__(self, city: Image.Image, locator: Locator | None = None):
         self.condition = threading.Condition()
         self.pending: LocationFrame | None = None
         self.result: LocationFrame | None = None
         self.context = None
         self.closed = False
-        self.thread = threading.Thread(target=self.run,args=(city,),name='RadarLocator',daemon=True)
+        self.thread = threading.Thread(target=self.run,args=(city,locator),name='RadarLocator',daemon=True)
         self.thread.start()
 
     def submit(self, frame: LocationFrame) -> None:
@@ -142,8 +147,8 @@ class LocationWorker:
             self.closed |= close
             self.condition.notify()
 
-    def run(self, city: Image.Image) -> None:
-        loc = previous = None
+    def run(self, city: Image.Image, loc: Locator | None) -> None:
+        previous = None
         while True:
             with self.condition:
                 self.condition.wait_for(lambda:self.closed or self.pending is not None
@@ -190,6 +195,8 @@ class Radar:
         self.perspective = True
         data = json.loads((BASE / 'chests.json').read_text('utf8'))
         self.points, self.areas = data['points'], data['districts']
+        # 离线撤销只需要原始宝箱编号，避免为查询类型加载整张定位底图。
+        self.chest_ids = frozenset(row[0] for row in self.points)
         self.plan = Planner(self.points)
         self.ocr_neighbors = tuple(s for s in self.plan.spots.values() if not s.underground
                                    and s.category in (*LOCAL,'保险箱','包裹','邮筒'))
@@ -298,8 +305,16 @@ class Radar:
             return image.convert('RGB')
 
     @cached_property
+    def gray_city(self) -> Image.Image:
+        # 实时定位和宝箱观察共用只读灰度图，彩色图留到绘制地图时再加载。
+        if 'city' in vars(self):
+            return self.city.convert('L')
+        with Image.open(BASE/'city.png') as image:
+            return image.convert('L') if image.mode=='RGB' else image.convert('RGB').convert('L')
+
+    @cached_property
     def streets(self) -> Streets:
-        return Streets(self.city)
+        return Streets(lambda: self.city)
 
     @cached_property
     def roads(self) -> Roads:
@@ -307,13 +322,13 @@ class Radar:
 
     @cached_property
     def locator(self) -> Locator:
-        loc = Locator(self.city)
+        loc = Locator(self.gray_city)
         loc.motion_predict = self.pad.motion_predict
         return loc
 
     @cached_property
     def observer(self) -> Observer:
-        return Observer(self.city,self.points,self.report)
+        return Observer(self.gray_city,self.points,self.report)
 
     @property
     def chests_visible(self) -> bool:
@@ -863,7 +878,11 @@ class Radar:
     def start_live(self):
         self.manual(None)
         self.live = True
-        self.worker = LocationWorker(self.city)
+        # 完整面板会持续绘制地图，提前准备远景，避免第一次拉远时阻塞采样。
+        if self.play.mode=='完整面板':
+            self.streets = Streets(self.city)
+        # 截图定位器已在 manual 中重置，交给工作线程独占，避免同时保留两份地图索引。
+        self.worker = LocationWorker(self.gray_city,self.__dict__.pop('locator',None))
         self.report('启动：图像及文字识别' if HAS_TEMPLATES else '启动：仅文字识别')
         self.ui.return_bar()
         self.ui.expanded = False
@@ -987,7 +1006,7 @@ class Radar:
     def restore(self,num:int):
         if num in self.linked:
             num = self.plan.rewards[num]
-        if num in self.observer.tiers:
+        if num in self.chest_ids:
             self.restore_chest(num)
         elif num in self.done:
             self.save([n for n in self.done if n!=num])
@@ -1001,7 +1020,7 @@ class Radar:
             self.last_drawn = None
 
     def restore_chest(self, num:int):
-        if num not in self.observer.tiers or (num not in self.inferred and num not in self.done):
+        if num not in self.chest_ids or (num not in self.inferred and num not in self.done):
             return
         keep = self.keep | {num}
         tmp = self.keep_path.with_suffix('.tmp')
@@ -1217,7 +1236,7 @@ class Radar:
                 if prompt is not None and self.fix.score>=.50:
                     self.observer.watch_prompt(local,ignored,prompt,self.fix,time.monotonic(),inferred)
             else:
-                inferred = self.observer.update(image,self.fix,ignored,self.inferred,prompt)
+                inferred = self.observer.update(image,self.fix,ignored,self.inferred,prompt,local=local)
             # 找回的点位只阻止推测隐藏，仍可通过交互和奖励确认。
             inferred = self.review_history(inferred,focus,None if stationary else self.observer.visit)
             if inferred != self.inferred:

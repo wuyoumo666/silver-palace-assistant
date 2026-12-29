@@ -3,7 +3,7 @@ import math
 from unittest.mock import patch
 from preview_ui import create
 from locator import Fix
-from island import Island
+from island import WIDTH, Island
 from roads import Roads,length_of
 
 
@@ -66,8 +66,10 @@ def check_guide():
             r.fix = Fix(2056,524,0,.7)
             r.render()
             assert r.next_turn()[1:]==(20,28)
-            picture = Island(1.5).map_image(r,r.boxes[:3])
-            assert picture.size==(474,204)
+            island = Island(1.5)
+            picture = island.map_image(r,r.boxes[:3])
+            assert picture.size==(486,210)
+            assert picture.width+2*island.p(14)==island.p(WIDTH)
             picture.save(tmp.name+'/map.png')
             r.plan.enabled = False
             r.render()

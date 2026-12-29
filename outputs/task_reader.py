@@ -100,6 +100,27 @@ def standard_contrast(part: Image.Image, scale: float = 1.) -> Image.Image:
     return result.resize((round(part.width*scale),round(part.height*scale))) if scale!=1 else result
 
 
+def extreme3(pixels: np.ndarray, op: np.ufunc) -> np.ndarray:
+    # 3×3 极值可拆成横、纵两次比较。边缘与原滤镜一样沿用最外侧像素。
+    p = np.pad(pixels, 1, mode='edge')
+    rows = op(p[:, :-2], p[:, 1:-1])
+    op(rows, p[:, 2:], out=rows)
+    result = op(rows[:-2], rows[1:-1])
+    return op(result, rows[2:], out=result)
+
+
+def bright_ink_table() -> np.ndarray:
+    # 原图和底色都是 8 位灰度。预先算齐所有组合，避免每帧展开多张浮点图。
+    floor = np.arange(256, dtype=np.float32)
+    light = floor[:, None]
+    ink = (light-floor-2)*306/np.maximum(10,245-floor)
+    ink = np.minimum(ink,(light-110)*2)
+    return (255-np.clip(ink,0,255)).astype('uint8')
+
+
+BRIGHT_INK = bright_ink_table()
+
+
 def enhance(part: Image.Image, scale: float = 1.) -> Image.Image:
     if scale==1:
         return standard_contrast(part)
@@ -111,12 +132,9 @@ def enhance(part: Image.Image, scale: float = 1.) -> Image.Image:
         result = part.point(lambda v:255-max(0,(v-bg)*255/max(12,250-bg)))
     elif sum(hist[140:])>.38*pixels:
         # 先去掉比背景更细的亮笔画来估算底色，白墙上不再要求笔画亮度超过 255。
-        base = part.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))
-        light = np.asarray(part,np.float32)
-        floor = np.asarray(base,np.float32)
-        ink = (light-floor-2)*306/np.maximum(10,245-floor)
-        ink = np.minimum(ink,(light-110)*2)
-        result = Image.fromarray((255-np.clip(ink,0,255)).astype('uint8'))
+        light = np.asarray(part)
+        floor = extreme3(extreme3(light, np.minimum), np.maximum)
+        result = Image.fromarray(BRIGHT_INK[light, floor])
     else:
         result = standard_contrast(part)
     return result.resize((round(part.width*scale),round(part.height*scale)))

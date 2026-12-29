@@ -14,11 +14,14 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from atlas_data import INFO, picture_path
+from PIL import Image
+
+from atlas_data import INFO, picture_ids, picture_path
 from capture import hdr_enabled
 from desk import GROUPS, PRESETS
 from diagnostics import export_diagnosis
@@ -36,7 +39,6 @@ UI_FILE = UI_DIR / 'index.html'
 PHOTO_KEY_RE = re.compile(r'^[A-Za-z0-9_-]{1,32}$')
 _HDR_CACHE: tuple[float, bool | None] = (0.0, None)
 _BACKUP_CACHE: tuple[float, Path | None, int] = (0.0, None, 0)
-_MAP_JPG_CACHE: tuple[Path | None, bytes | None] = (None, None)
 
 
 def _cached_backups(backup_dir: Path) -> int:
@@ -77,18 +79,22 @@ def _spot_name(r, num: int) -> str:
     return f'{spot.name} · {area}' if area else spot.name
 
 
-def _map_jpeg_bytes(r) -> bytes:
-    global _MAP_JPG_CACHE
-    jpg = BASE / 'streets.jpg'
+@lru_cache(maxsize=1)
+def _map_jpeg_bytes(base: Path) -> bytes:
+    jpg = base / 'streets.jpg'
     if jpg.is_file():
-        if _MAP_JPG_CACHE[0] == jpg and _MAP_JPG_CACHE[1] is not None:
-            return _MAP_JPG_CACHE[1]
-        data = jpg.read_bytes()
-        _MAP_JPG_CACHE = (jpg, data)
-        return data
+        return jpg.read_bytes()
+    # Library 只带 PNG。由请求线程独立转码，避免占用处理热键和定位的主线程。
     buf = io.BytesIO()
-    r.city.save(buf, format='JPEG', quality=86)
+    with Image.open(base / 'city.png') as image:
+        image.convert('RGB').save(buf, format='JPEG', quality=86)
     return buf.getvalue()
+
+
+@lru_cache(maxsize=1)
+def _map_size(base: Path) -> tuple[int, int]:
+    with Image.open(base / 'city.png') as image:
+        return image.size
 
 
 def build_map_data(r, underground: bool = False) -> dict:
@@ -97,6 +103,8 @@ def build_map_data(r, underground: bool = False) -> dict:
     respawn_set = r.respawns.hidden_ids()
     selected = r.plan.selected
     merged = r.plan.merged_mechanisms(r.chests_visible)
+    photos = picture_ids()
+    width, height = _map_size(BASE)
     points = []
     for sid, sp in r.plan.spots.items():
         if sid in merged or bool(sp.underground) != bool(underground):
@@ -104,7 +112,6 @@ def build_map_data(r, underground: bool = False) -> dict:
         if sp.category not in selected and sid != r.plan.pinned:
             continue
         code_id = INFO.get(sid, {}).get('id', '')
-        has_photo = bool(code_id and picture_path(code_id).is_file())
         points.append({
             'id': sid,
             'x': round(sp.x, 1),
@@ -121,7 +128,7 @@ def build_map_data(r, underground: bool = False) -> dict:
             'code': sp.code,
             'tip': sp.tip or INFO.get(sid, {}).get('hint', ''),
             'code_id': code_id,
-            'has_photo': has_photo,
+            'has_photo': bool(code_id and code_id.casefold() in photos),
         })
     route_pts = []
     for nid in r.plan.route[:16]:
@@ -158,8 +165,8 @@ def build_map_data(r, underground: bool = False) -> dict:
     if r.fix:
         fix_info = {'x': r.fix.x, 'y': r.fix.y, 'angle': r.fix.angle, 'status': r.status}
     return {
-        'width': r.city.width,
-        'height': r.city.height,
+        'width': width,
+        'height': height,
         'underground': bool(underground),
         'fix': fix_info,
         'route': route_pts,
@@ -339,6 +346,7 @@ def build_state(r) -> dict:
         'deferred_count': len(r.deferred),
         'backups_count': backups,
         'underground': bool(r.under),
+        'screenshot_fix': [r.fix.x, r.fix.y, r.fix.angle] if r.status == '截图定位' and r.fix else None,
         'target': target,
         'groups': available_groups,
         'presets': presets,
@@ -576,16 +584,22 @@ def perform_action(r, action: str, payload: dict) -> dict:
         r.render()
         return {'message': f'已设为当前指引目标：{r.plan.spots[num].name}'}
 
-    if action == 'toggle_spot_done':
+    if action in ('toggle_spot_done', 'quest_mark'):
         num = int(payload['id'])
+        quest = action == 'quest_mark'
+        if quest and num not in QUESTS:
+            raise ValueError('未知任务')
         if num not in r.plan.spots:
             raise ValueError('未知点位')
+        # 旧界面只发编号。新界面发送按钮上写的操作，连点或自动记账后再点不会反向撤销。
+        if payload.get('done') == (num in r.done):
+            return {}
         if num in r.done:
             r.restore(num)
-            msg = '已撤销收集记录'
+            msg = '已恢复任务为未完成' if quest else '已撤销收集记录'
         else:
-            r.confirm(num, '地图手动')
-            msg = '已标记为已收集'
+            r.confirm(num, '任务簿手动' if quest else '地图手动')
+            msg = '已标记任务完成' if quest else '已标记为已收集'
         r.render()
         return {'message': msg}
 
@@ -611,19 +625,6 @@ def perform_action(r, action: str, payload: dict) -> dict:
         r.book.move_marker(num)
         r.render()
         return {'message': f'已更新任务进度至第 {step + 1} 步'}
-
-    if action == 'quest_mark':
-        num = int(payload['id'])
-        if num not in QUESTS:
-            raise ValueError('未知任务')
-        if num in r.done:
-            r.restore(num)
-            msg = '已恢复任务为未完成'
-        else:
-            r.confirm(num, '任务簿手动')
-            msg = '已标记任务完成'
-        r.render()
-        return {'message': msg}
 
     if action == 'quest_progress':
         if 'phase' in payload:
@@ -817,7 +818,7 @@ class WebPanel:
                         self._send_json(HTTPStatus.OK, {'ok': True, 'quests': data})
                         return
                     if parsed.path == '/api/map.jpg':
-                        raw = panel._run_on_main(lambda: _map_jpeg_bytes(panel.radar))
+                        raw = _map_jpeg_bytes(BASE)
                         self._send_bytes(HTTPStatus.OK, raw, 'image/jpeg', 'private, max-age=3600')
                         return
                     if parsed.path.startswith('/api/spot-photo/'):
@@ -862,9 +863,12 @@ class WebPanel:
                         res = check_update(APP_VERSION)
                         self._send_json(HTTPStatus.OK, {'ok': True, 'update': res})
                         return
-                    res = panel._run_on_main(lambda: perform_action(panel.radar, action, payload))
-                    state = panel._run_on_main(lambda: build_state(panel.radar))
-                    self._send_json(HTTPStatus.OK, {'ok': True, **(res or {}), 'state': state})
+
+                    def apply_and_read():
+                        res = perform_action(panel.radar, action, payload)
+                        return {'ok': True, **res, 'state': build_state(panel.radar)}
+
+                    self._send_json(HTTPStatus.OK, panel._run_on_main(apply_and_read))
                 except ValueError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {'ok': False, 'error': str(exc)})
                 except Exception as exc:

@@ -1046,6 +1046,10 @@
   body.app-mode .win-ctrls {
     display: none;
   }
+  body.app-inactive .pulse.on,
+  body.app-inactive .island-arrow.near {
+    animation-play-state: paused;
+  }
   body.app-mode .app-window {
     width: 100vw;
     height: 100vh;
@@ -1077,7 +1081,7 @@
     cursor: grab;
   }
   .map-canvas-wrap:active { cursor: grabbing; }
-  #mapCanvas { width: 100%; height: 100%; display: block; }
+  #mapCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .map-hud-tip {
     position: absolute;
     left: 12px;
@@ -1370,9 +1374,9 @@
 
           <div class="grid-3">
             <div class="stat-box">
-              <span class="stat-label">已确认收集</span>
-              <span class="stat-value" id="statDone">184 <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ 520</span></span>
-              <div class="stat-bar"><span id="statDoneBar" style="width:35.4%"></span></div>
+              <span class="stat-label">已确认点位</span>
+              <span class="stat-value" id="statDone">184 <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ 1422</span></span>
+              <div class="stat-bar"><span id="statDoneBar" style="width:12.9%"></span></div>
             </div>
             <div class="stat-box">
               <span class="stat-label">路过跳过 / 疑似已开</span>
@@ -1415,8 +1419,8 @@
           <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               <div class="segment" id="layerSegment">
-                <button class="active" onclick="setMapLayer(false, this)">地表层</button>
-                <button onclick="setMapLayer(true, this)">地下层</button>
+                <button class="active" onclick="setMapLayer(false)">地表层</button>
+                <button onclick="setMapLayer(true)">地下层</button>
               </div>
               <button class="btn sm" id="toggleDoneMapBtn" onclick="toggleShowDoneOnMap()">显示已收：关</button>
               <button class="btn sm" onclick="resetMapCamera()">重置视角</button>
@@ -1795,11 +1799,12 @@
 
 <script>
   const urlParams = new URLSearchParams(window.location.search);
-  const apiToken = urlParams.get('token') || '';
+  const apiToken = urlParams.get('token') || history.state?.radarToken || '';
   const liveBackend = Boolean(apiToken && window.location.protocol.startsWith('http'));
   if (liveBackend) {
     document.body.classList.add('app-mode');
-    try { history.replaceState(null, '', window.location.pathname); } catch {}
+    // 保留当前页面刷新所需的会话，不把令牌留在地址栏。
+    try { history.replaceState({ radarToken: apiToken }, '', window.location.pathname); } catch {}
   }
 
   const state = {
@@ -1825,7 +1830,6 @@
     debugCapture: false,
     hdr: false,
     totalSpots: 1422,
-    totalChests: 520,
     doneCount: 184,
     inferredCount: 14,
     deferredCount: 5,
@@ -1921,7 +1925,19 @@
     return data;
   }
 
-  async function apiAction(action, payload = {}) {
+  let actionQueue = Promise.resolve();
+  let pendingFilters = 0;
+  let lastSnapshot = '';
+  let previousState = null;
+  function apiAction(action, payload = {}) {
+    if (action === 'check_update') return sendAction(action, payload);
+    // 快速连续改筛选时，按点击顺序保存。一次失败不能挡住后续操作。
+    const result = actionQueue.then(() => sendAction(action, payload));
+    actionQueue = result.catch(() => { lastSnapshot = ''; });
+    return result;
+  }
+
+  async function sendAction(action, payload) {
     const res = await fetch('/api/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Radar-Token': apiToken },
@@ -1929,12 +1945,16 @@
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || '操作失败');
-    if (data.state) applyBackendState(data.state);
+    if (data.state) applyBackendState(data.state, false, action);
     if (data.message) showToast(data.message);
     return data;
   }
 
-  function applyBackendState(s, firstLoad = false) {
+  function applyBackendState(s, firstLoad = false, action = '') {
+    const snapshot = JSON.stringify(s);
+    if (!firstLoad && !action && snapshot === lastSnapshot) return;
+    const prev = previousState;
+    const changed = (...keys) => !lastSnapshot || keys.some(k => JSON.stringify(prev[k]) !== JSON.stringify(s[k]));
     state.version = s.version || state.version;
     state.theme = s.theme || 'dark';
     state.live = Boolean(s.live);
@@ -1960,7 +1980,6 @@
     state.debugStatus = s.debug_status;
     state.hdr = s.hdr;
     state.totalSpots = s.total_spots || 0;
-    state.totalChests = s.total_chests || 1;
     state.doneCount = s.done_count || 0;
     state.inferredCount = s.inferred_count || 0;
     state.deferredCount = s.deferred_count || 0;
@@ -1971,15 +1990,22 @@
       if (!state.groups[state.currentGroup]) state.currentGroup = Object.keys(state.groups)[0];
     }
     if (s.presets) state.presets = s.presets;
-    if (Array.isArray(s.selected)) state.selected = new Set(s.selected);
-    if (Array.isArray(s.respawns)) state.respawns = s.respawns;
+    if (!pendingFilters && Array.isArray(s.selected)) state.selected = new Set(s.selected);
+    if (Array.isArray(s.respawns)) state.respawns = s.respawns.map(item => ({ ...item }));
     if (Array.isArray(s.profiles)) state.profiles = s.profiles;
     if (s.active_profile) state.activeProfile = s.active_profile;
     if (s.records) state.records = s.records;
     if (s.shortcuts) state.shortcuts = s.shortcuts;
     if (Array.isArray(s.bindings_detail)) state.bindingsDetail = s.bindings_detail;
 
-    syncAllUI();
+    syncMapLayer(Boolean(s.underground));
+    if (s.screenshot_fix && changed('screenshot_fix')) {
+      mapState.manualCamera = false;
+      if (state.view === 'map') loadMapView();
+    }
+    syncAllUI(changed, action);
+    previousState = s;
+    lastSnapshot = snapshot;
     if (firstLoad && !state.guideDone) openGuide();
   }
 
@@ -1990,7 +2016,7 @@
     document.getElementById('sideThemeText').textContent = state.theme === 'dark' ? '切换浅色主题' : '切换深色主题';
   }
 
-  function syncAllUI() {
+  function syncAllUI(changed = () => true, action = '') {
     syncThemeUI();
     document.getElementById('brandVer').textContent = `白银之城 · v${state.version}`;
 
@@ -2047,8 +2073,8 @@
     }
 
     document.getElementById('navDoneCount').textContent = state.doneCount;
-    document.getElementById('statDone').innerHTML = `${state.doneCount} <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ ${state.totalChests}</span>`;
-    document.getElementById('statDoneBar').style.width = Math.min(100, (state.doneCount / Math.max(1, state.totalChests) * 100)).toFixed(1) + '%';
+    document.getElementById('statDone').innerHTML = `${state.doneCount} <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ ${state.totalSpots}</span>`;
+    document.getElementById('statDoneBar').style.width = Math.min(100, (state.doneCount / Math.max(1, state.totalSpots) * 100)).toFixed(1) + '%';
     const skipTotal = state.inferredCount + state.deferredCount;
     document.getElementById('statSkip').innerHTML = `${skipTotal} <span style="font-size:12px;font-weight:500;color:var(--text-3)">可随时找回</span>`;
     document.getElementById('statSkipBar').style.width = Math.min(100, skipTotal * 4) + '%';
@@ -2069,17 +2095,13 @@
     document.getElementById('debugKey').textContent = state.debugCapture && !state.debugKey ? 'F6 不可用。' : '游戏内按 F6、';
     document.getElementById('debugStatus').textContent = state.debugStatus || '';
     setSw('hudLockSwitch', state.hudLock);
-    const scalePct = Math.round((state.hudScale || 1.0) * 100);
-    const alphaPct = Math.round((state.hudAlpha || 1.0) * 100);
-    const scaleEl = document.getElementById('hudScaleRange');
-    const alphaEl = document.getElementById('hudAlphaRange');
-    if (scaleEl) scaleEl.value = String(scalePct);
-    if (alphaEl) alphaEl.value = String(alphaPct);
-    const scaleVal = document.getElementById('hudScaleVal');
-    const alphaVal = document.getElementById('hudAlphaVal');
-    if (scaleVal) scaleVal.textContent = scalePct + '%';
-    if (alphaVal) alphaVal.textContent = alphaPct + '%';
-    applyPreviewTuning(state.hudScale || 1.0, state.hudAlpha || 1.0);
+    if (changed('hud_scale', 'hud_alpha')) {
+      const scale = document.getElementById('hudScaleRange');
+      const alpha = document.getElementById('hudAlphaRange');
+      if (!scale.matches(':active')) scale.value = Math.round(state.hudScale * 100);
+      if (!alpha.matches(':active')) alpha.value = Math.round(state.hudAlpha * 100);
+      previewHudTuning();
+    }
     document.querySelectorAll('#islandPosSegment button').forEach(b => b.classList.toggle('active', b.dataset.pos === state.islandPosition));
     const posDesc = document.getElementById('islandPosDesc');
     if (posDesc) {
@@ -2090,11 +2112,11 @@
     document.querySelectorAll('#displaySegment button').forEach(b => b.classList.toggle('active', b.dataset.mode === state.displayMode));
     document.querySelectorAll('#ocrSegment button').forEach(b => b.classList.toggle('active', b.dataset.ocr === state.ocrPreferred));
 
-    renderRespawns();
-    renderFilters();
-    renderProfiles();
-    renderRecords();
-    renderBindings();
+    if (changed('respawns')) renderRespawns();
+    if (!pendingFilters && changed('groups', 'selected')) renderFilters();
+    if (changed('profiles', 'active_profile')) renderProfiles();
+    if (changed('records')) renderRecords();
+    if (changed('bindings_detail') || action === 'bind_key' || action === 'reset_keys') renderBindings();
   }
 
   /* ===== 导航切换（无闪烁 + 真实坐标弹簧指示器）===== */
@@ -2108,6 +2130,10 @@
   }
 
   function switchView(name) {
+    if (recordingTarget && name !== 'settings') {
+      recordingTarget = null;
+      renderBindings();
+    }
     state.view = name;
     document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.view === name));
     syncNavIndicator();
@@ -2115,7 +2141,7 @@
     document.getElementById('view-' + name).classList.add('active');
     document.getElementById('pageTitle').textContent = titles[name][0];
     document.getElementById('pageSub').textContent = titles[name][1];
-    if (name === 'map') { loadMapView(); requestAnimationFrame(drawMapCanvas); }
+    if (name === 'map') { loadMapView(); requestMapDraw(); }
     if (name === 'quests') loadQuestsView();
   }
   window.addEventListener('resize', syncNavIndicator);
@@ -2205,12 +2231,14 @@
   }, 1000);
 
   /* ===== 筛选与路线 ===== */
-  function pushFilters() {
-    if (liveBackend && state.selected.size > 0) {
-      apiAction('set_filters', { selected: [...state.selected] }).catch(err => showToast(err.message));
-    } else {
-      renderFilters();
-    }
+  function pushFilters(preset) {
+    renderFilters();
+    if (!liveBackend || !state.selected.size) return;
+    // 保留尚未保存的勾选，避免上一笔回执覆盖下一次点击。
+    pendingFilters++;
+    const save = preset ? apiAction('apply_preset', { preset })
+                        : apiAction('set_filters', { selected: [...state.selected] });
+    save.catch(err => showToast(err.message)).finally(() => pendingFilters--);
   }
 
   function renderFilters() {
@@ -2259,17 +2287,11 @@
     pushFilters();
   }
   function applyPreset(name) {
-    if (liveBackend) {
-      const p = state.presets[name];
-      if (p) state.currentGroup = p.group;
-      apiAction('apply_preset', { preset: name }).catch(err => showToast(err.message));
-      return;
-    }
     const p = state.presets[name];
     state.selected = new Set(p.items);
     state.currentGroup = p.group;
-    renderFilters();
-    showToast(`已切换「${name}」预设（${p.items.length} 类目标）`);
+    pushFilters(name);
+    if (!liveBackend) showToast(`已切换「${name}」预设（${p.items.length} 类目标）`);
   }
   function selectAllTargets() {
     Object.values(state.groups).flat().forEach(x => state.selected.add(x));
@@ -2519,7 +2541,7 @@
   function applyPreviewTuning(scale, alpha) {
     const el = document.getElementById('dynIsland');
     if (!el) return;
-    const sc = Math.max(0.8, Math.min(1.25, scale));
+    const sc = Math.max(0.8, Math.min(1.3, scale));
     const al = Math.max(0.55, Math.min(1.0, alpha));
     el.style.zoom = String(sc);
     el.style.opacity = '1';
@@ -2648,54 +2670,81 @@
     data: { width: 3072, height: 2048, fix: null, route: [], points: [] },
     cam: { x: 1536, y: 1024, zoom: 0.32 },
     selectedId: null,
-    dragging: false,
+    manualCamera: false,
+    dragStart: null,
     moved: false,
-    lastMouse: { x: 0, y: 0 }
+    loadId: 0
   };
+  const mapDetailHint = document.getElementById('mapDetailCard').innerHTML;
+  let mapFrame = null;
+  function requestMapDraw() {
+    if (state.view !== 'map' || mapFrame !== null) return;
+    mapFrame = requestAnimationFrame(() => {
+      mapFrame = null;
+      if (state.view === 'map') drawMapCanvas();
+    });
+  }
 
   async function loadMapView() {
     if (!liveBackend) {
-      drawMapCanvas();
+      requestMapDraw();
       return;
     }
     if (!mapState.img) {
       const img = new Image();
-      img.onload = () => { mapState.imgLoaded = true; drawMapCanvas(); };
+      img.onload = () => { mapState.imgLoaded = true; requestMapDraw(); };
+      img.onerror = () => { mapState.img = null; showToast('底图加载失败，重新进入地图可重试'); };
       img.src = `/api/map.jpg?token=${encodeURIComponent(apiToken)}`;
       mapState.img = img;
     }
+    const loadId = ++mapState.loadId;
     try {
+      await actionQueue;
+      if (loadId !== mapState.loadId) return;
       const res = await apiGet(`/api/map-data?under=${mapState.underground ? 1 : 0}`);
+      if (loadId !== mapState.loadId) return;
       mapState.data = res.map;
-      if (mapState.data.fix && !mapState.moved) {
+      if (mapState.data.fix && !mapState.manualCamera) {
         mapState.cam.x = mapState.data.fix.x;
         mapState.cam.y = mapState.data.fix.y;
       }
-      drawMapCanvas();
+      requestMapDraw();
       if (mapState.selectedId !== null) renderMapDetail(mapState.selectedId);
     } catch (err) {
-      showToast('加载大地图失败：' + err.message);
+      if (loadId === mapState.loadId) showToast('加载大地图失败：' + err.message);
     }
   }
 
-  function setMapLayer(under, btn) {
+  function syncMapLayer(under) {
+    if (mapState.underground === under) return;
+    mapState.loadId++;
     mapState.underground = under;
-    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    if (liveBackend) apiAction('toggle_layer', { underground: under }).then(() => loadMapView()).catch(err => showToast(err.message));
-    else drawMapCanvas();
+    document.querySelectorAll('#layerSegment button').forEach((btn, i) => btn.classList.toggle('active', i === Number(under)));
+    Object.assign(mapState.data, { points: [], route: [], pair_links: [], quest_zones: [] });
+    renderMapDetail(null);
+    requestMapDraw();
+  }
+  async function setMapLayer(under) {
+    if (!liveBackend) { syncMapLayer(under); return; }
+    try {
+      await apiAction('toggle_layer', { underground: under });
+      await loadMapView();
+    } catch (err) {
+      showToast(err.message);
+    }
   }
   function toggleShowDoneOnMap() {
     mapState.showDone = !mapState.showDone;
     document.getElementById('toggleDoneMapBtn').textContent = `显示已收：${mapState.showDone ? '开' : '关'}`;
-    drawMapCanvas();
+    requestMapDraw();
   }
   function resetMapCamera() {
+    mapState.manualCamera = true;
     mapState.cam = { x: mapState.data.width / 2, y: mapState.data.height / 2, zoom: 0.28 };
-    drawMapCanvas();
+    requestMapDraw();
   }
   function screenshotLocateAction() {
-    if (liveBackend) apiAction('screenshot_locate').then(() => loadMapView()).catch(err => showToast(err.message));
+    if (liveBackend) apiAction('screenshot_locate').catch(err => showToast(err.message));
     else showToast('正式运行后可选择游戏截图或小地图图片自动定位');
   }
 
@@ -2715,7 +2764,7 @@
   function drawMapCanvas() {
     const cv = document.getElementById('mapCanvas');
     if (!cv) return;
-    const rect = cv.parentElement.getBoundingClientRect();
+    const rect = cv.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
     const dpr = window.devicePixelRatio || 1;
     if (cv.width !== Math.round(rect.width * dpr) || cv.height !== Math.round(rect.height * dpr)) {
@@ -2834,7 +2883,11 @@
   function renderMapDetail(spotId) {
     const pt = (mapState.data.points || []).find(p => p.id === spotId);
     const box = document.getElementById('mapDetailCard');
-    if (!pt) return;
+    if (!pt) {
+      mapState.selectedId = null;
+      box.innerHTML = mapDetailHint;
+      return;
+    }
     const photoHtml = (liveBackend && pt.has_photo && pt.code_id)
       ? `<img class="spot-photo" src="/api/spot-photo/${encodeURIComponent(pt.code_id)}?token=${encodeURIComponent(apiToken)}" alt="${escHtml(pt.name)}" />`
       : '';
@@ -2855,7 +2908,7 @@
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:auto">
         <button class="btn accent" onclick="chooseSpotAction(${pt.id})">设为当前指引目标</button>
         ${respawnBtn}
-        <button class="btn" onclick="toggleSpotDoneAction(${pt.id})">${pt.done ? '撤销收集记录' : '标记为已收集'}</button>
+        <button class="btn" onclick="toggleSpotDoneAction(${pt.id}, ${!pt.done})">${pt.done ? '撤销收集记录' : '标记为已收集'}</button>
       </div>
     `;
   }
@@ -2870,8 +2923,8 @@
   function chooseSpotAction(id) {
     if (liveBackend) apiAction('choose_spot', { id }).then(() => loadMapView()).catch(err => showToast(err.message));
   }
-  function toggleSpotDoneAction(id) {
-    if (liveBackend) apiAction('toggle_spot_done', { id }).then(() => loadMapView()).catch(err => showToast(err.message));
+  function toggleSpotDoneAction(id, done) {
+    if (liveBackend) apiAction('toggle_spot_done', { id, done }).then(() => loadMapView()).catch(err => showToast(err.message));
   }
 
   (function bindMapEvents() {
@@ -2884,27 +2937,32 @@
       const mx = e.clientX - rect.left, my = e.clientY - rect.top;
       const [bx, by] = screenToMap(mx, my, rect.width, rect.height);
       const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+      mapState.manualCamera = true;
       mapState.cam.zoom = Math.max(0.14, Math.min(2.6, mapState.cam.zoom * factor));
       mapState.cam.x = bx - (mx - rect.width / 2) / mapState.cam.zoom;
       mapState.cam.y = by - (my - rect.height / 2) / mapState.cam.zoom;
-      drawMapCanvas();
+      requestMapDraw();
     }, { passive: false });
     wrap.addEventListener('mousedown', e => {
       if (e.button !== 0) return;
-      mapState.dragging = true;
       mapState.moved = false;
-      mapState.lastMouse = { x: e.clientX, y: e.clientY };
+      mapState.dragStart = { x: e.clientX, y: e.clientY };
+      e.preventDefault();
     });
     window.addEventListener('mousemove', e => {
-      if (!mapState.dragging) return;
-      const dx = e.clientX - mapState.lastMouse.x, dy = e.clientY - mapState.lastMouse.y;
-      if (Math.hypot(dx, dy) > 3) mapState.moved = true;
-      mapState.lastMouse = { x: e.clientX, y: e.clientY };
+      if (!mapState.dragStart) return;
+      if (!(e.buttons & 1)) { mapState.dragStart = null; return; }
+      const dx = e.clientX - mapState.dragStart.x, dy = e.clientY - mapState.dragStart.y;
+      // 慢拖时每次可能只移动 1 像素。跨过点击容差后再开始平移。
+      if (!mapState.moved && Math.hypot(dx, dy) <= 3) return;
+      mapState.moved = mapState.manualCamera = true;
+      mapState.dragStart = { x: e.clientX, y: e.clientY };
       mapState.cam.x -= dx / mapState.cam.zoom;
       mapState.cam.y -= dy / mapState.cam.zoom;
-      drawMapCanvas();
+      requestMapDraw();
     });
-    window.addEventListener('mouseup', () => { mapState.dragging = false; });
+    window.addEventListener('mouseup', () => { mapState.dragStart = null; });
+    window.addEventListener('blur', () => { mapState.dragStart = null; });
     wrap.addEventListener('click', e => {
       if (mapState.moved) return;
       const rect = cv.getBoundingClientRect();
@@ -2919,7 +2977,7 @@
       if (best) {
         mapState.selectedId = best.id;
         renderMapDetail(best.id);
-        drawMapCanvas();
+        requestMapDraw();
       }
     });
     wrap.addEventListener('contextmenu', e => {
@@ -2930,13 +2988,14 @@
       apiAction('set_origin', { x: mx, y: my }).then(() => loadMapView()).catch(err => showToast(err.message));
     });
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => { if (state.view === 'map') drawMapCanvas(); }).observe(wrap);
+      new ResizeObserver(requestMapDraw).observe(wrap);
     }
   })();
 
   /* ===== 离线任务簿 ===== */
   const questState = {
     loaded: false,
+    loadId: 0,
     kind: '全部',
     selectedId: null,
     data: { phases: [], phase: -1, rep: -1, areas: [], items: [] }
@@ -2944,8 +3003,12 @@
 
   async function loadQuestsView() {
     if (!liveBackend) { renderQuests(); return; }
+    const loadId = ++questState.loadId;
     try {
+      await actionQueue;
+      if (loadId !== questState.loadId) return;
       const res = await apiGet('/api/quests');
+      if (loadId !== questState.loadId) return;
       questState.data = res.quests;
       questState.loaded = true;
       const areaSel = document.getElementById('questAreaSel');
@@ -2969,7 +3032,7 @@
       phaseSel.value = String(questState.data.phase);
       renderQuests();
     } catch (err) {
-      showToast('加载任务簿失败：' + err.message);
+      if (loadId === questState.loadId) showToast('加载任务簿失败：' + err.message);
     }
   }
 
@@ -3001,11 +3064,11 @@
     });
 
     const box = document.getElementById('questListBox');
-    box.innerHTML = list.slice(0, 120).map(q => {
+    box.innerHTML = list.map(q => {
       const act = q.id === questState.selectedId;
       const cls = q.done ? 'mint' : q.status === '可尝试' ? 'blue' : q.status === '缺前置' ? 'rose' : 'amber';
       return `
-        <button class="quest-item ${act ? 'active' : ''}" onclick="selectQuest(${q.id})">
+        <button class="quest-item ${act ? 'active' : ''}" onclick="selectQuest(${q.id}, this)">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
             <strong style="font-size:13px">${escHtml(q.title)}</strong>
             <span class="tag ${cls}">${escHtml(q.status)}</span>
@@ -3018,9 +3081,10 @@
     if (questState.selectedId !== null) renderQuestDetail(questState.selectedId);
   }
 
-  function selectQuest(id) {
+  function selectQuest(id, btn) {
     questState.selectedId = id;
-    renderQuests();
+    document.querySelector('#questListBox .active')?.classList.remove('active');
+    btn.classList.add('active');
     renderQuestDetail(id);
   }
 
@@ -3048,7 +3112,7 @@
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn sm accent" onclick="trackQuestAction(${q.id})">在地图指引</button>
-          <button class="btn sm" onclick="markQuestAction(${q.id})">${q.done ? '恢复未完成' : '标记完成'}</button>
+          <button class="btn sm" onclick="markQuestAction(${q.id}, ${!q.done})">${q.done ? '恢复未完成' : '标记完成'}</button>
         </div>
       </div>
       ${missHtml}
@@ -3059,12 +3123,17 @@
   function setQuestStepAction(id, step) {
     if (liveBackend) apiAction('quest_step', { id, step }).then(() => loadQuestsView()).catch(err => showToast(err.message));
   }
-  function markQuestAction(id) {
-    if (liveBackend) apiAction('quest_mark', { id }).then(() => loadQuestsView()).catch(err => showToast(err.message));
+  function markQuestAction(id, done) {
+    if (liveBackend) apiAction('quest_mark', { id, done }).then(() => loadQuestsView()).catch(err => showToast(err.message));
   }
   function trackQuestAction(id) {
     if (!liveBackend) return;
     apiAction('choose_spot', { id }).then(() => {
+      const q = questState.data.items.find(item => item.id === id);
+      mapState.selectedId = id;
+      mapState.manualCamera = true;
+      mapState.cam.x = q.x / 2;
+      mapState.cam.y = q.y / 2;
       switchView('map');
     }).catch(err => showToast(err.message));
   }
@@ -3264,16 +3333,41 @@
     window.addEventListener('pagehide', notifyClose);
     window.addEventListener('beforeunload', notifyClose);
 
-    apiGet('/api/state').then(res => {
-      applyBackendState(res.state, true);
-      requestAnimationFrame(syncNavIndicator);
-    }).catch(err => showToast('连接本地引擎失败：' + err.message));
-    const pollState = () => {
-      if (document.hidden) return;
-      apiGet('/api/state').then(res => applyBackendState(res.state, false)).catch(() => {});
+    let polling = false;
+    const pollState = async (returning = false) => {
+      if (polling || (document.hidden && previousState)) return;
+      polling = true;
+      const actions = actionQueue;
+      try {
+        await actions;
+        if (actions !== actionQueue) return;
+        const res = await apiGet('/api/state');
+        if (actions !== actionQueue) return;
+        const first = !previousState;
+        const refresh = returning || previousState?.done_count !== res.state.done_count
+          || previousState?.inferred_count !== res.state.inferred_count;
+        applyBackendState(res.state, first);
+        if (first) requestAnimationFrame(syncNavIndicator);
+        else if (refresh && state.view === 'map') loadMapView();
+        else if (refresh && state.view === 'quests') loadQuestsView();
+      } catch (err) {
+        if (!previousState) showToast('连接本地引擎失败：' + err.message);
+      } finally {
+        polling = false;
+      }
     };
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollState(); });
-    window.addEventListener('focus', pollState);
+    // 切回游戏后只暂停网页里的两处装饰动画，避免后台持续重绘阴影。
+    const syncActivity = () => {
+      document.body.classList.toggle('app-inactive', document.hidden || !document.hasFocus());
+    };
+    syncActivity();
+    pollState();
+    document.addEventListener('visibilitychange', () => {
+      syncActivity();
+      if (!document.hidden) pollState(true);
+    });
+    window.addEventListener('blur', syncActivity);
+    window.addEventListener('focus', () => { syncActivity(); pollState(true); });
     setInterval(pollState, 1500);
   } else {
     syncAllUI();

@@ -35,7 +35,9 @@ def compass(frame: Image.Image) -> int | None:
     centers = ring[:, 10:17].mean(1)
     sides = (ring[:, 2:6].mean(1) + ring[:, 20:24].mean(1)) / 2
     diff = (centers - sides).reshape(4, 90)
-    arcs = sum(np.roll(diff, i, axis=1) for i in range(-5, 6)) / 11
+    # 按原来的累加顺序取环形窗口，避免每帧复制 11 次整圈。
+    ring_diff = np.concatenate((diff[:, -5:], diff, diff[:, :5]), axis=1)
+    arcs = sum(ring_diff[:, i:i+90] for i in range(10, -1, -1)) / 11
     smooth = arcs.mean(0)
     angle = int(smooth.argmin())
     # 与同一圈背景比较，至少三枚字母同时有暗底，避免把低亮噪声放大成方向。
@@ -45,18 +47,26 @@ def compass(frame: Image.Image) -> int | None:
     return angle
 
 
-def detail(im: Image.Image) -> np.ndarray:
+def detail(im: Image.Image, dtype: type = np.float32) -> np.ndarray:
     blur = im.filter(ImageFilter.GaussianBlur(4))
-    return np.clip(np.asarray(im, np.float32) - np.asarray(blur, np.float32), -45, 45)
+    diff = np.subtract(np.asarray(im), np.asarray(blur), dtype=dtype)
+    return np.clip(diff, -45, 45, out=diff)
+
+
+def overexposed(pixels: np.ndarray) -> bool:
+    # 只有亮暗像素刚好各半时，才需要取中间两项的平均值。
+    bright = 2 * np.count_nonzero(pixels >= 205)
+    return bright > pixels.size or (bright == pixels.size and float(np.median(pixels)) >= 205)
 
 
 def normalize_frame(frame: Image.Image) -> Image.Image:
     low, high = frame.getextrema()
     if high - low < 8:
         return frame
-    arr = np.asarray(frame, np.float32)
+    pixels = np.asarray(frame)
     # HDR 过曝发白时像素挤在高亮区，个别暗点可能让 extrema 跨度过大而跳过普通拉伸。
-    if float(np.median(arr)) >= 205:
+    if overexposed(pixels):
+        arr = pixels.astype(np.float32)
         p2, p98 = np.percentile(arr, (2, 98))
         if p98 - p2 >= 8:
             scaled = np.clip((arr - p2) / (p98 - p2), 0.0, 1.0)
@@ -76,24 +86,31 @@ class Matcher:
         y, x = np.ogrid[:size, :size]
         radius = np.hypot(y - (size-1)/2, x - (size-1)/2) / size
         self.mask = ((radius < .435) & (radius > .10)).astype('f')
+        self.area = self.mask.sum()
         self.weight = self.transform(self.mask)
 
     def transform(self, data: np.ndarray) -> np.ndarray:
-        return np.fft.rfft2(data, s=self.shape, axes=(0, 1)).conj()
+        result = np.fft.rfft2(data, s=self.shape, axes=(0, 1))
+        return np.conjugate(result, out=result)
 
     def norm(self, power: np.ndarray) -> np.ndarray:
-        return np.sqrt(np.maximum(np.fft.irfft2(power * self.weight), self.mask.sum() * 90))
+        norm = np.fft.irfft2(power * self.weight)
+        np.maximum(norm, self.area * 90, out=norm)
+        return np.sqrt(norm, out=norm)
 
     def matches(self, frame: Image.Image, angle: int, base: np.ndarray,
                 norm: np.ndarray) -> list[Fix]:
         patch = frame.rotate(angle, Image.Resampling.BILINEAR).crop((16, 16, 176, 176))
         data = detail(patch.resize((self.size, self.size)))
-        data = (data - (data * self.mask).sum() / self.mask.sum()) * self.mask
+        data -= (data * self.mask).sum() / self.area
+        data *= self.mask
         energy = np.sqrt((data * data).sum())
-        if energy < 5 * np.sqrt(self.mask.sum()):
+        if energy < 5 * np.sqrt(self.area):
             return []
-        scores = np.fft.irfft2(base * self.transform(data)) / (energy * norm)
-        scores = scores[:self.shape[0]-self.size+1, :self.shape[1]-self.size+1]
+        transformed = self.transform(data)
+        np.multiply(base, transformed, out=transformed)
+        h, w = self.shape[0]-self.size+1, self.shape[1]-self.size+1
+        scores = np.fft.irfft2(transformed)[:h, :w] / (energy * norm[:h, :w])
         # 同一街角附近的像素算一个候选，另找一处独立的相似地形。
         hits = []
         r = self.size//11
@@ -106,17 +123,18 @@ class Matcher:
 
 class Locator:
     def __init__(self, city: Image.Image):
-        gray = city.convert('L')
+        gray = city if city.mode=='L' else city.convert('L')
         self.coarse = Matcher(27, (512, 768))
         self.fine = Matcher(108, (224, 224))
         self.base, power = spectrum(detail(gray.resize((768, 512))))
         self.norm = self.coarse.norm(power)
         # detail 是范围在 -45 至 45 之间的整数差。只在计算定位小块时转回浮点。
-        self.city = np.pad(detail(gray).astype(np.int8), 112)
+        self.city = np.pad(detail(gray, np.int16).astype(np.int8), 112)
         self.motion_predict = True
         self.reset()
 
     def reset(self) -> None:
+        self._tile: tuple[int, int, np.ndarray, np.ndarray] | None = None
         self.last: Fix | None = None
         self.candidate: Fix | None = None
         self.last_time = 0.0
@@ -174,8 +192,12 @@ class Locator:
         h, w = self.city.shape
         x = max(0, min(w - 224, int(x)))
         y = max(0, min(h - 224, int(y)))
-        base, power = spectrum(self.city[y:y+224, x:x+224].astype(np.float32))
-        hits = self.fine.matches(frame, angle, base, self.fine.norm(power))
+        # 只复用同一块静态底图。转身或画面变化时，仍逐帧重新匹配。
+        if self._tile is None or self._tile[:2] != (x, y):
+            base, power = spectrum(self.city[y:y+224, x:x+224].astype(np.float32))
+            self._tile = x, y, base, self.fine.norm(power)
+        _, _, base, norm = self._tile
+        hits = self.fine.matches(frame, angle, base, norm)
         if not hits or hits[0].score < .37 or hits[0].score-hits[1].score < .08:
             return None
         result = hits[0]
@@ -207,7 +229,7 @@ class Locator:
                 return None
             # 仅对过曝发白图重试一次罗盘，避免把低对比度纯噪声放大成假方向。
             low, high = frame.getextrema()
-            if high - low < 16 or float(np.median(np.asarray(frame, np.float32))) < 205:
+            if high - low < 16 or not overexposed(np.asarray(frame)):
                 return None
             angle = compass(norm)
             if angle is None:

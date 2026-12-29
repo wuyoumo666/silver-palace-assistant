@@ -33,11 +33,13 @@ def lines(prob: np.ndarray, region: Image.Image):
 class OfflineOCR:
     def __init__(self, directory: Path = ROOT/'ocr'):
         import onnxruntime as ort
-        opt = ort.SessionOptions()
-        opt.intra_op_num_threads = 2
-        opt.inter_op_num_threads = 1
-        opt.add_session_config_entry('session.intra_op.allow_spinning','0')
-        def session(kind):
+        def session(kind: str):
+            opt = ort.SessionOptions()
+            opt.intra_op_num_threads = 2
+            opt.inter_op_num_threads = 1
+            opt.add_session_config_entry('session.intra_op.allow_spinning','0')
+            # 检测图随裁边频繁改变尺寸，不为每种尺寸保留内存分配方案。仍复用内存池。
+            opt.enable_mem_pattern = kind!='det'
             model = directory/f'ch_PP-OCRv4_{kind}_infer.onnx'
             return ort.InferenceSession(str(model),sess_options=opt,providers=['CPUExecutionProvider'])
         self.det = session('det')
@@ -76,8 +78,12 @@ class OfflineOCR:
         left,top,right,bottom = area
         x0,y0 = max(0,(left-32)//32*32),max(0,(top-32)//32*32)
         x1,y1 = min(canvas.width,(right+63)//32*32),min(canvas.height,(bottom+63)//32*32)
-        data = np.asarray(canvas.crop((x0,y0,x1,y1)),dtype=np.float32)/255
-        rgb = np.stack([(data-m)/s for m,s in zip((.485,.456,.406),(.229,.224,.225))])
+        data = np.asarray(canvas.crop((x0,y0,x1,y1)),dtype=np.float32)
+        data /= 255
+        rgb = np.empty((3,*data.shape),dtype=np.float32)
+        for channel,m,s in zip(rgb,(.485,.456,.406),(.229,.224,.225)):
+            np.subtract(data,m,out=channel)
+            channel /= s
         pred = self.det.run(None,{self.det.get_inputs()[0].name:rgb[None]})[0][0,0]
         mask = np.zeros((canvas.height,canvas.width),dtype=pred.dtype)
         mask[y0:y1,x0:x1] = pred

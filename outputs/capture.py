@@ -91,7 +91,7 @@ def hdr_enabled() -> bool | None:
 
 def rim_score(frame: Image.Image) -> float:
     # 只比较半径 81 的金边与内沿。外侧是变化的街景，遇到天空时比金边还亮。
-    gray = frame.convert('L')
+    gray = frame if frame.mode=='L' else frame.convert('L')
     low,high = gray.getextrema()
     ring = np.asarray(gray,np.float32)[Y[:,[11,12,14]],X[:,[11,12,14]]]
     if 32 <= high-low < 144:
@@ -147,8 +147,9 @@ def read_map(hwnd: int,w: int,h: int) -> Image.Image | None:
         image = read_region(hwnd,(x,y),(width,height),(192,192))
         if image is None:
             return None
-        if compass(image.convert('L')) is not None:
-            if rim_score(image) >= 10:
+        gray = image.convert('L')
+        if compass(gray) is not None:
+            if rim_score(gray) >= 10:
                 _centered = key if rect[:2]!=(0,0) else None
                 return image
             fallback = image
@@ -239,7 +240,7 @@ def read_region(hwnd,pos,size,out,covers=()):
     im = Image.frombytes('RGB', size, raw, 'raw', 'BGRX')
     for a,b,c,d in covers:
         im.paste('black',(a-x,b-y,c-x,d-y))
-    return im.resize(out)
+    return im if im.size==out else im.resize(out)
 
 
 def chest_scene(focus: int, covers) -> Image.Image | None:

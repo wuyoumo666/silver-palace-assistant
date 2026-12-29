@@ -4,11 +4,11 @@ import time
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 sys.path.insert(0,'outputs')
 from benchmark_ocr import SIZES
-from task_reader import Reader, RegionCache, enhance, review_hud
+from task_reader import BRIGHT_INK, Reader, RegionCache, enhance, extreme3, review_hud
 from task_tracker import CHEST_ACTION, CODE_ACTION, LOCK_ACTION, PRECIOUS, chest_loot, clean, package_reward
 
 ACTIONS = (('撬锁',LOCK_ACTION),('输入密码',CODE_ACTION),('开启宝箱',CHEST_ACTION),('打开保险箱',LOCK_ACTION))
@@ -34,6 +34,20 @@ def frames(textured: bool):
                                   stroke_width=stroke,stroke_fill=75)
                     parts.append(im)
                 yield parts,pattern
+
+
+def bright_filter():
+    light,floor = np.indices((256,256),dtype=np.float32)
+    ink = (light-floor-2)*306/np.maximum(10,245-floor)
+    ink = np.minimum(ink,(light-110)*2)
+    assert np.array_equal(BRIGHT_INK,(255-np.clip(ink,0,255)).astype('uint8'))
+    rng = np.random.default_rng(28)
+    for shape in ((1,1),(1,12),(17,1),(2,2),(33,91),(380,760)):
+        pixels = rng.integers(0,256,shape,dtype=np.uint8)
+        part = Image.fromarray(pixels)
+        for op,ref in ((np.minimum,ImageFilter.MinFilter(3)),(np.maximum,ImageFilter.MaxFilter(3))):
+            assert np.array_equal(extreme3(pixels,op),np.asarray(part.filter(ref)))
+    print('PASS all 65536 brightness pairs and 3x3 filters including edges')
 
 
 def controls():
@@ -115,6 +129,7 @@ def parcels(reader: Reader,textured: bool):
 
 
 if __name__=='__main__':
+    bright_filter()
     controls()
     reader = Reader('Windows')
     try:

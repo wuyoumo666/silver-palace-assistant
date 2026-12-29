@@ -3,12 +3,13 @@ import threading
 import ctypes as ct
 import time
 import win32gui
+import numpy as np
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from PIL import Image
+from PIL import Image, ImageChops
 from preview_ui import create
 import capture
-from locator import Fix, Locator
+from locator import Fix, Locator, nearby, overexposed, spectrum
 
 
 def prediction():
@@ -40,6 +41,94 @@ def prediction():
     print('PASS two steady steps, 4px threshold, cap, fallback, turn and stop')
 
 
+def exposure_boundary():
+    for bright in (0,1,127,128,129,255,256):
+        for low,high in ((194,215),(194,216),(204,205),(204,207)):
+            pixels = np.full(256,low,dtype=np.uint8)
+            pixels[:bright] = high
+            assert overexposed(pixels)==(np.median(pixels.astype(np.float32))>=205)
+    print('PASS HDR median threshold including a half-bright image')
+
+
+def background_map(r,g,image,fix):
+    hud = r.guide
+    started,release = threading.Event(),threading.Event()
+    original = Image.open
+    def slow(path,*args,**kw):
+        if path==g['BASE']/'city.png':
+            assert threading.current_thread() is not threading.main_thread()
+            started.set()
+            assert release.wait(3)
+        return original(path,*args,**kw)
+    r.fix,r.frame_rect = fix,(0,0,1920,1080)
+    r.boxes = nearby(fix,r.points,set(),False)[:3]
+    r.walk = [(0,0),(145,0)]
+    gui = SimpleNamespace(GetForegroundWindow=lambda:42)
+    with patch('guide.gui',gui),patch.object(r.play,'hwnd',42),patch.object(hud,'present'), \
+            patch.object(hud,'animate'),patch.object(Image,'open',slow), \
+            patch.object(r,'update_guide',side_effect=lambda:hud.show('地图',12,0)):
+        r.update_guide()
+        assert started.wait(1) and not hud._map_job
+        r.play.peek = 'map'
+        r.update_guide()
+        assert hud._map_job and hud.body is None
+        r.worker.submit(g['LocationFrame'](image,(r.scan_session,42,False),time.monotonic(),True))
+        wait_result(r.worker)
+        assert r.worker.take().fix==fix
+        hud.hide()
+        assert hud._map_job is None
+        r.update_guide()
+        release.set()
+        end = time.monotonic()+3
+        while hud.body is None:
+            assert time.monotonic()<end
+            r.root.update()
+            time.sleep(.002)
+        assert hud.content[0]=='map' and hud._map_job is None
+        hud.hide()
+    r.play.peek = None
+    print('PASS location during far map load, cancel and resume')
+
+
+def live_map(r,g):
+    assert r.observer.city is r.gray_city and r.gray_city.mode=='L'
+    with Image.open('work/live.png') as src:
+        image = src.convert('RGB')
+    loc = r.locator
+    fix = loc.locate(image)
+    assert fix and (fix.x,fix.y)==(2081,490)
+    with patch('locator.spectrum',wraps=spectrum) as transform:
+        loc.reset()
+        gray = image.convert('L')
+        hit = loc.refine(gray,fix.x,fix.y,fix.angle)
+        assert hit and (hit.x,hit.y)==(fix.x,fix.y)
+        assert loc.refine(Image.new('L',gray.size),fix.x,fix.y,fix.angle) is None
+        assert transform.call_count==1
+        loc.refine(gray,fix.x+1,fix.y,fix.angle)
+        assert transform.call_count==2
+    loc.last = Fix(100,100,0,.9)
+    with patch.object(r,'tick'),patch.object(r.play,'poll_start'),patch.object(r.play,'allow_return'), \
+            patch.dict(g,Locator=Mock(side_effect=AssertionError('second locator'))):
+        r.start_live()
+        assert 'locator' not in vars(r)
+        r.worker.submit(g['LocationFrame'](image,(r.scan_session,42,False),time.monotonic(),True))
+        wait_result(r.worker)
+        result = r.worker.take()
+        assert not result.error and result.fix==fix and loc.last==fix
+    assert r.streets.crop((4050,900,4250,1040)).mode=='RGB' and 'city' not in vars(r)
+    background_map(r,g,image,fix)
+    r.manual(None)
+    del r.city
+    r.play.mode = '完整面板'
+    with patch.object(r,'tick'),patch.object(r.play,'poll_start'),patch.object(r.play,'allow_return'):
+        r.start_live()
+    assert 'city' in vars(r) and r.streets.city is r.city
+    wide = r.streets.crop((2100,1100,3600,1300))
+    assert not ImageChops.difference(wide,r.city.crop((1050,550,1800,650))).getbbox()
+    assert not ImageChops.difference(r.gray_city,r.city.convert('L')).getbbox()
+    print('PASS shared gray map, tile refresh, frame changes, screenshot handoff and color fallback')
+
+
 def single_window(g):
     root = g['tk'].Tk()
     root.withdraw()
@@ -48,6 +137,7 @@ def single_window(g):
             radar = g['Radar'](root,auto_exit=True)
             render.assert_not_called()
             assert not radar.cv.find_all() and not root.winfo_viewable()
+            live_map(radar,g)
     finally:
         root.destroy()
     print('PASS single-window startup skips the hidden classic canvas')
@@ -133,7 +223,7 @@ def queue(r,g):
         r.poll_location(42,Image.new('L',(192,192),x))
     with patch.dict(g,Locator=lambda city:loc,gui=gui),patch.object(r,'track_chests') as obs,patch.object(r,'read_tasks') as read:
         r.live = True
-        worker = r.worker = g['LocationWorker'](r.city)
+        worker = r.worker = g['LocationWorker'](r.gray_city)
         send(1)
         assert started.wait(2)
         send(2)
@@ -230,6 +320,7 @@ def real_tick(r,g):
 
 if __name__=='__main__':
     prediction()
+    exposure_boundary()
     resources()
     memory_gdi()
     r,g,tmp = create()

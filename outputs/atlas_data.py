@@ -1,7 +1,9 @@
 """Gucia Library 公开点位和本地雷达之间的编号转换。"""
 import json
 import math
+import os
 import re
+from functools import cache
 from pathlib import Path
 from locator import BASE, ROOT, Fix
 from quests import QIDS
@@ -22,6 +24,23 @@ FLOORS = DATA['floors']
 ENTRIES = DATA['entries']
 EXTRA = frozenset(DATA['extra']) - BY_ID.keys()
 ALIASES = {'RR0103':'RR0102', 'EG0901':'EG0902', 'NT1201':'PP1202', 'NT1202':'PP1203'}
+
+
+@cache
+def picture_ids() -> frozenset[str]:
+    # 导入新地图会重启程序。同一地图只需要列一次图片目录，避免每次刷新逐点查盘。
+    folders = [BASE/'atlas', BASE/'puzzles']
+    if SUPPLEMENT:
+        folders.append(LOCAL)
+    ids = set()
+    for folder in folders:
+        try:
+            with os.scandir(folder) as files:
+                ids.update(f.name[:-5].casefold() for f in files
+                           if f.name.lower().endswith('.webp') and f.is_file())
+        except OSError:
+            continue
+    return frozenset(ids)
 
 
 def picture_path(key: str) -> Path:

@@ -325,7 +325,7 @@ class Observer:
     def __init__(self, city: Image.Image, points: list[list[int]], report=None):
         self.report = report or (lambda *args: None)
         self.retry_until = 0.
-        self.city = city.convert('L')
+        self.city = city if city.mode=='L' else city.convert('L')
         self.points = points
         self.empty: dict[int, Evidence] = {}
         self.pass_clear: dict[int, PassEvidence] = {}
@@ -507,7 +507,8 @@ class Observer:
         return empty
 
     def update(self, im: Image.Image, fix: Fix, ignored: set[int],
-               hidden: list[int], prompt: Image.Image | None = None) -> list[int]:
+               hidden: list[int], prompt: Image.Image | None = None, *,
+               local: list[tuple] | None = None) -> list[int]:
         now = time.monotonic()
         result = hidden.copy()
         self.seen_boxes.clear()
@@ -522,7 +523,8 @@ class Observer:
             self.group_origin = None
             self.active = None
             return result
-        local = nearby(fix,self.points,set(),False)
+        if local is None:
+            local = nearby(fix,self.points,set(),False)
         boxes = [row for row in local if row[1] not in ignored]
         if self.away and fix.score>=.65:
             close = {n for d,n,*_ in local if d<=35}
