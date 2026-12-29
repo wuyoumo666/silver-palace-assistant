@@ -16,6 +16,7 @@
 
   /* ===== 深色磨砂（Midnight Frosted Glass）===== */
   [data-theme="dark"] {
+    color-scheme: dark;
     --stage-bg: radial-gradient(1200px 760px at 16% 12%, #202128 0%, #0e0f14 52%, #08090c 100%);
     --orb-1: rgba(201, 168, 106, 0.14);
     --orb-2: rgba(180, 186, 204, 0.10);
@@ -25,23 +26,29 @@
     --win-shadow: 0 32px 84px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.35);
     --side-bg: rgba(18, 20, 26, 0.55);
     --divider: rgba(255, 255, 255, 0.08);
-    --card-bg: rgba(255, 255, 255, 0.048);
+    --card-bg: rgba(255, 255, 255, 0.045);
     --card-bg-hover: rgba(255, 255, 255, 0.075);
-    --card-solid: rgba(34, 37, 47, 0.86);
+    --card-solid: rgba(34, 37, 47, 0.92);
     --card-border: rgba(255, 255, 255, 0.085);
     --card-border-hi: rgba(255, 255, 255, 0.16);
     --pill-bg: rgba(255, 255, 255, 0.07);
-    --pill-active-bg: rgba(255, 255, 255, 0.15);
+    --pill-active-bg: rgba(255, 255, 255, 0.14);
     --input-bg: rgba(0, 0, 0, 0.24);
+    --select-option-bg: #1d2029;
+    --scroll-thumb: rgba(255, 255, 255, 0.15);
+    --scroll-thumb-hover: rgba(223, 190, 126, 0.42);
     --text-1: #f5f5f7;
     --text-2: rgba(235, 235, 245, 0.68);
-    --text-3: rgba(235, 235, 245, 0.42);
+    --text-3: rgba(235, 235, 245, 0.44);
     --accent: #c9a86a;
     --accent-fg: #161410;
-    --accent-grad: linear-gradient(145deg, #dfbe7e, #b58d48);
-    --accent-soft: rgba(201, 168, 106, 0.16);
+    --accent-grad: linear-gradient(145deg, #e5c687, #b88e46);
+    --accent-soft: rgba(201, 168, 106, 0.15);
     --accent-edge: rgba(217, 190, 134, 0.44);
     --accent-text: #e3c993;
+    --hero-bg: radial-gradient(520px 240px at 50% 0%, rgba(201, 168, 106, 0.13), transparent 72%), linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.025));
+    --hero-btn-shadow: 0 12px 32px rgba(201, 168, 106, 0.28), 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 248, 224, 0.52);
+    --hero-btn-shadow-hover: 0 16px 40px rgba(201, 168, 106, 0.40), 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 250, 234, 0.65);
     --mint: #30d158;
     --mint-soft: rgba(48, 209, 88, 0.16);
     --amber: #ffd60a;
@@ -59,37 +66,44 @@
     --kbd-bg: rgba(255, 255, 255, 0.09);
     --kbd-border: rgba(255, 255, 255, 0.16);
     --modal-backdrop: rgba(6, 7, 11, 0.66);
-    --modal-bg: rgba(28, 31, 40, 0.92);
+    --modal-bg: rgba(28, 31, 40, 0.94);
   }
 
   /* ===== 浅色磨砂（Daylight Frosted Glass）===== */
   [data-theme="light"] {
+    color-scheme: light;
     --stage-bg: radial-gradient(1200px 760px at 18% 12%, #f1ece4 0%, #eef0f4 52%, #e4e6ec 100%);
     --orb-1: rgba(175, 138, 76, 0.12);
     --orb-2: rgba(155, 164, 182, 0.11);
-    --win-bg: rgba(250, 251, 254, 0.78);
+    --win-bg: rgba(250, 251, 254, 0.80);
     --win-border: rgba(255, 255, 255, 0.85);
     --win-glint: inset 0 1px 0 rgba(255, 255, 255, 0.95);
     --win-shadow: 0 28px 72px rgba(15, 23, 42, 0.14), 0 2px 10px rgba(15, 23, 42, 0.06);
-    --side-bg: rgba(242, 244, 249, 0.66);
+    --side-bg: rgba(242, 244, 249, 0.68);
     --divider: rgba(15, 23, 42, 0.075);
     --card-bg: rgba(255, 255, 255, 0.74);
     --card-bg-hover: rgba(255, 255, 255, 0.94);
-    --card-solid: rgba(255, 255, 255, 0.92);
+    --card-solid: rgba(255, 255, 255, 0.95);
     --card-border: rgba(15, 23, 42, 0.075);
     --card-border-hi: rgba(15, 23, 42, 0.15);
     --pill-bg: rgba(15, 23, 42, 0.055);
     --pill-active-bg: #ffffff;
     --input-bg: rgba(15, 23, 42, 0.045);
+    --select-option-bg: #ffffff;
+    --scroll-thumb: rgba(15, 23, 42, 0.16);
+    --scroll-thumb-hover: rgba(158, 120, 52, 0.48);
     --text-1: #1d1d1f;
     --text-2: #515158;
     --text-3: #86868b;
     --accent: #9e7834;
     --accent-fg: #ffffff;
-    --accent-grad: linear-gradient(145deg, #b68e45, #8c6829);
+    --accent-grad: linear-gradient(145deg, #be964c, #8e6928);
     --accent-soft: rgba(158, 120, 52, 0.11);
     --accent-edge: rgba(158, 120, 52, 0.40);
     --accent-text: #856122;
+    --hero-bg: radial-gradient(520px 240px at 50% 0%, rgba(182, 142, 69, 0.12), transparent 72%), linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.66));
+    --hero-btn-shadow: 0 10px 26px rgba(158, 120, 52, 0.28), 0 2px 6px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+    --hero-btn-shadow-hover: 0 14px 34px rgba(158, 120, 52, 0.38), 0 4px 10px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.45);
     --mint: #248a3d;
     --mint-soft: rgba(36, 138, 61, 0.11);
     --amber: #b25000;
@@ -107,10 +121,27 @@
     --kbd-bg: rgba(255, 255, 255, 0.85);
     --kbd-border: rgba(15, 23, 42, 0.14);
     --modal-backdrop: rgba(15, 23, 42, 0.28);
-    --modal-bg: rgba(252, 252, 254, 0.92);
+    --modal-bg: rgba(252, 252, 254, 0.94);
   }
 
-  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-font-smoothing: antialiased;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 999px;
+    transition: background 0.2s ease;
+  }
+  *::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+  *::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  *::-webkit-scrollbar-corner { background: transparent; }
   html, body { min-height: 100%; font-family: var(--font-sans); color: var(--text-1); user-select: none; }
   body {
     background: var(--stage-bg);
@@ -283,9 +314,9 @@
     height: 40px;
     border-radius: 11px;
     background: var(--pill-active-bg);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-    border: 1px solid var(--card-border);
-    transition: transform 0.34s var(--ease-spring);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--card-border-hi);
+    transition: transform 0.36s cubic-bezier(0.28, 1.18, 0.45, 1), height 0.28s var(--ease-spring);
     pointer-events: none;
   }
   .nav-item {
@@ -305,12 +336,14 @@
     gap: 10px;
     cursor: pointer;
     text-align: left;
-    transition: color 0.2s;
+    transition: color 0.2s ease, transform 0.18s var(--ease-spring);
   }
   .nav-item:hover { color: var(--text-1); }
+  .nav-item:active { transform: scale(0.98); }
   .nav-item.active { color: var(--text-1); font-weight: 600; }
-  .nav-item svg { width: 17px; height: 17px; opacity: 0.78; flex-shrink: 0; }
-  .nav-item.active svg { opacity: 1; color: var(--accent-text); }
+  .nav-item svg { width: 17px; height: 17px; opacity: 0.74; flex-shrink: 0; transition: transform 0.24s var(--ease-spring), opacity 0.2s, color 0.2s; }
+  .nav-item:hover svg { opacity: 0.92; transform: scale(1.06); }
+  .nav-item.active svg { opacity: 1; color: var(--accent-text); transform: scale(1.04); }
   .nav-badge {
     margin-left: auto;
     font-size: 11px;
@@ -374,6 +407,17 @@
   .topbar-title { font-size: 17px; font-weight: 650; letter-spacing: -0.015em; white-space: nowrap; }
   .topbar-sub { font-size: 12px; color: var(--text-3); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .topbar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .topbar-live-btn {
+    transition: opacity 0.24s ease, transform 0.28s var(--ease-spring), background 0.2s, border-color 0.2s;
+  }
+  body.view-is-radar .topbar-live-btn {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+    pointer-events: none;
+    position: absolute;
+    right: 24px;
+    visibility: hidden;
+  }
 
   .win-ctrls { display: flex; gap: 6px; margin-left: 6px; }
   .win-btn {
@@ -396,11 +440,10 @@
   .content {
     flex: 1;
     overflow-y: auto;
-    padding: 22px 26px 26px;
+    padding: 20px 26px 26px;
     position: relative;
+    scrollbar-gutter: stable;
   }
-  .content::-webkit-scrollbar { width: 6px; }
-  .content::-webkit-scrollbar-thumb { background: var(--card-border-hi); border-radius: 999px; }
 
   /* 零闪烁淡入切页 */
   .view { display: none; }
@@ -408,11 +451,15 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
-    animation: viewIn 0.24s var(--ease-spring);
+    animation: viewIn 0.22s var(--ease-spring);
   }
   .view.active > * { flex-shrink: 0; min-width: 0; }
   @keyframes viewIn {
-    from { opacity: 0; transform: translateY(7px); }
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes viewItemIn {
+    from { opacity: 0; transform: translateY(5px); }
     to { opacity: 1; transform: translateY(0); }
   }
 
@@ -476,6 +523,12 @@
     font-weight: 600;
   }
   .btn.sm { font-size: 12px; padding: 6px 12px; }
+  .btn.sm.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-edge);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
   .btn.ghost { background: transparent; border-color: transparent; color: var(--accent-text); padding: 6px 10px; }
   .btn.ghost:hover { background: var(--accent-soft); }
 
@@ -546,13 +599,15 @@
     left: 2px;
     width: 20px;
     height: 20px;
-    border-radius: 50%;
+    border-radius: 999px;
     background: #fff;
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
-    transition: transform 0.28s var(--ease-spring);
+    transition: transform 0.28s var(--ease-spring), width 0.2s var(--ease-spring);
   }
+  .switch:active::after { width: 25px; }
   .switch.on { background: var(--switch-on); }
   .switch.on::after { transform: translateX(18px); }
+  .switch.on:active::after { transform: translateX(13px); }
   .slider-ctrl {
     display: flex;
     align-items: center;
@@ -574,29 +629,218 @@
     text-align: right;
   }
 
-  /* ===== 视图 1：总览 Hero ===== */
-  .hero-card {
-    background: linear-gradient(135deg, var(--card-bg-hover), var(--card-bg));
+  /* ===== 视图 1：极简居中雷达主控台 ===== */
+  .radar-hero {
+    position: relative;
+    overflow: hidden;
+    background: var(--hero-bg);
     border: 1px solid var(--card-border-hi);
-    border-radius: 18px;
-    padding: 20px 22px;
+    border-radius: 22px;
+    padding: 28px 28px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 16px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition: border-color 0.35s ease, box-shadow 0.35s ease;
+  }
+  .radar-hero.is-live {
+    border-color: rgba(48, 209, 88, 0.36);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 36px rgba(48, 209, 88, 0.07);
+  }
+  .hero-status-bar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     flex-wrap: wrap;
-    gap: 16px;
+    gap: 6px;
   }
-  .hero-left { display: flex; flex-direction: column; gap: 6px; min-width: 260px; flex: 1; }
-  .hero-kicker { font-size: 12px; color: var(--accent-text); font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-  .hero-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; }
-  .hero-desc { font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-
-  .health-strip {
+  .hero-status-bar .tag {
+    background: var(--pill-bg);
+    color: var(--text-2);
+    border: 1px solid var(--card-border);
+    font-size: 11px;
+    padding: 2px 9px;
+  }
+  .hero-status-bar .tag.blue { color: var(--accent-text); background: var(--accent-soft); border-color: var(--accent-edge); }
+  .hero-status-bar .tag.amber { color: var(--amber-text); background: var(--amber-soft); border-color: transparent; }
+  .hero-center-copy {
     display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    max-width: 600px;
+  }
+  .hero-title {
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .hero-desc {
+    font-size: 13px;
+    color: var(--text-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
     gap: 8px;
     flex-wrap: wrap;
   }
-  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(390px, 1fr)); gap: 14px; }
+  .hero-cta-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 6px 0 4px;
+  }
+  .live-hero-btn {
+    position: relative;
+    min-width: 272px;
+    height: 58px;
+    padding: 0 36px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 240, 200, 0.34);
+    background: var(--accent-grad);
+    color: var(--accent-fg);
+    font-family: inherit;
+    font-size: 16.5px;
+    font-weight: 700;
+    letter-spacing: 0.015em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    cursor: pointer;
+    box-shadow: var(--hero-btn-shadow);
+    overflow: hidden;
+    transition: transform 0.26s var(--ease-spring), box-shadow 0.28s ease, filter 0.24s ease, background 0.3s ease, border-color 0.3s ease;
+  }
+  .live-hero-icon {
+    width: 19px;
+    height: 19px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .live-hero-btn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 22%, rgba(255, 255, 255, 0.28) 50%, transparent 78%);
+    transform: translateX(-130%);
+    transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+  }
+  .live-hero-btn:hover {
+    transform: translateY(-2px) scale(1.015);
+    box-shadow: var(--hero-btn-shadow-hover);
+    filter: brightness(1.05);
+  }
+  .live-hero-btn:hover::before { transform: translateX(130%); }
+  .live-hero-btn:active { transform: translateY(0) scale(0.97); }
+  .live-hero-btn.running {
+    background: linear-gradient(145deg, rgba(255, 69, 58, 0.24), rgba(255, 69, 58, 0.14));
+    border-color: rgba(255, 69, 58, 0.45);
+    color: var(--rose);
+    box-shadow: 0 10px 28px rgba(255, 69, 58, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .live-hero-btn.running:hover {
+    background: linear-gradient(145deg, rgba(255, 69, 58, 0.32), rgba(255, 69, 58, 0.2));
+    box-shadow: 0 14px 34px rgba(255, 69, 58, 0.24);
+    filter: none;
+  }
+  .live-hero-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+    position: relative;
+  }
+  .live-hero-btn.running .live-hero-dot {
+    background: var(--mint);
+    box-shadow: 0 0 0 4px var(--mint-soft);
+    animation: heroPulse 2s ease-in-out infinite;
+  }
+  @keyframes heroPulse {
+    0%, 100% { box-shadow: 0 0 0 3px var(--mint-soft); }
+    50% { box-shadow: 0 0 0 8px rgba(48, 209, 88, 0.04); }
+  }
+  .hero-return-btn {
+    height: 48px;
+    padding: 0 22px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .hero-quick-links {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hero-quick-links .btn.ghost {
+    color: var(--text-2);
+    font-size: 12.5px;
+    padding: 5px 12px;
+  }
+  .hero-quick-links .btn.ghost:hover {
+    color: var(--accent-text);
+    background: var(--accent-soft);
+  }
+
+  /* 紧凑单行概览进度条 */
+  .overview-strip {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 13px 18px;
+    display: grid;
+    grid-template-columns: minmax(190px, 1.4fr) auto auto;
+    align-items: center;
+    gap: 14px 24px;
+    cursor: pointer;
+    transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s var(--ease-spring);
+  }
+  .overview-strip:hover {
+    background: var(--card-bg-hover);
+    border-color: var(--card-border-hi);
+  }
+  @media (max-width: 780px) {
+    .overview-strip { grid-template-columns: 1fr; gap: 10px; }
+  }
+  .ov-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .ov-metric.compact {
+    padding-left: 20px;
+    border-left: 1px solid var(--divider);
+  }
+  @media (max-width: 780px) {
+    .ov-metric.compact { padding-left: 0; border-left: none; padding-top: 8px; border-top: 1px solid var(--divider); }
+  }
+  .ov-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .ov-label { font-size: 12px; color: var(--text-2); }
+  .ov-val { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; display: inline-flex; align-items: baseline; gap: 5px; }
+  .ov-sub { font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; }
   .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
 
   .stat-box {
@@ -608,11 +852,17 @@
     flex-direction: column;
     gap: 6px;
     min-width: 0;
+    transition: border-color 0.22s ease, background 0.22s ease, transform 0.22s var(--ease-spring);
+  }
+  .stat-box.clickable:hover {
+    border-color: var(--card-border-hi);
+    background: var(--card-bg-hover);
+    transform: translateY(-1px);
   }
   .stat-label { font-size: 12px; color: var(--text-2); }
   .stat-value { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
   .stat-bar { height: 5px; border-radius: 999px; background: var(--pill-bg); overflow: hidden; margin-top: 2px; }
-  .stat-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.5s var(--ease-spring); }
+  .stat-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent-grad); transition: width 0.55s var(--ease-spring); }
 
   /* 采集刷新倒计时项 */
   .respawn-list { display: flex; flex-direction: column; gap: 8px; }
@@ -683,9 +933,10 @@
     align-items: center;
     gap: 10px;
     cursor: pointer;
-    transition: all 0.2s var(--ease-spring);
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.22s var(--ease-spring);
   }
-  .target-chip:hover { border-color: var(--card-border-hi); color: var(--text-1); }
+  .target-chip:hover { border-color: var(--card-border-hi); color: var(--text-1); transform: translateY(-1px); }
+  .target-chip:active { transform: scale(0.97); }
   .target-chip.selected {
     background: var(--accent-soft);
     border-color: var(--accent-edge);
@@ -702,13 +953,19 @@
     flex-shrink: 0;
     font-size: 11px;
     font-weight: 800;
-    transition: all 0.18s;
+    transition: all 0.2s var(--ease-spring);
   }
   .target-chip.selected .check-box {
     background: var(--accent-grad);
     border-color: var(--accent);
     color: var(--accent-fg);
     box-shadow: 0 2px 6px rgba(181, 141, 72, 0.28);
+    animation: checkPop 0.24s var(--ease-spring);
+  }
+  @keyframes checkPop {
+    0% { transform: scale(0.76); }
+    65% { transform: scale(1.12); }
+    100% { transform: scale(1); }
   }
 
   /* 分享码输入框 */
@@ -1047,8 +1304,17 @@
     display: none;
   }
   body.app-inactive .pulse.on,
-  body.app-inactive .island-arrow.near {
+  body.app-inactive .island-arrow.near,
+  body.app-inactive .live-hero-btn.running .live-hero-dot,
+  body.app-inactive .key-btn.recording {
     animation-play-state: paused;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
   body.app-mode .app-window {
     width: 100vw;
@@ -1112,67 +1378,135 @@
     border-radius: 12px;
     border: 1px solid var(--card-border-hi);
     background: var(--input-bg);
+    transition: transform 0.32s var(--ease-spring);
   }
+  .spot-photo:hover { transform: scale(1.02); }
   .quest-shell {
     display: grid;
-    grid-template-columns: 310px minmax(0, 1fr);
+    grid-template-columns: 312px minmax(0, 1fr);
     gap: 14px;
-    min-height: 440px;
+    height: calc(100vh - 188px);
+    min-height: 430px;
+    max-height: 620px;
   }
   @media (max-width: 900px) {
-    .quest-shell { grid-template-columns: 1fr; }
+    .quest-shell { grid-template-columns: 1fr; height: auto; max-height: none; }
   }
   .quest-list-box {
     background: var(--card-bg);
     border: 1px solid var(--card-border);
     border-radius: 16px;
-    padding: 8px;
-    max-height: 470px;
+    padding: 8px 6px 8px 8px;
+    height: 100%;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
+  .quest-detail-box {
+    height: 100%;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
   .quest-item {
+    position: relative;
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-1);
     text-align: left;
-    padding: 10px 11px;
+    padding: 10px 12px;
     border-radius: 11px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    transition: all 0.16s;
+    transition: background 0.18s ease, border-color 0.18s ease, transform 0.2s var(--ease-spring);
   }
-  .quest-item:hover { background: var(--card-bg-hover); }
-  .quest-item.active { background: var(--accent-soft); border-color: var(--accent-edge); }
+  .quest-item::before {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 22%;
+    bottom: 22%;
+    width: 3px;
+    border-radius: 999px;
+    background: var(--accent);
+    opacity: 0;
+    transform: scaleY(0.4);
+    transition: opacity 0.22s ease, transform 0.24s var(--ease-spring);
+  }
+  .quest-item:hover { background: var(--card-bg-hover); transform: translateX(1px); }
+  .quest-item.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-edge);
+    padding-left: 14px;
+  }
+  .quest-item.active::before { opacity: 1; transform: scaleY(1); }
   .quest-step-row {
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    padding: 10px 12px;
-    border-radius: 11px;
+    padding: 11px 13px;
+    border-radius: 12px;
     border: 1px solid var(--card-border);
     background: var(--input-bg);
     cursor: pointer;
     font-size: 13px;
-    line-height: 1.5;
-    transition: all 0.16s;
+    line-height: 1.55;
+    transition: background 0.18s ease, border-color 0.18s ease, transform 0.2s var(--ease-spring);
   }
-  .quest-step-row:hover { border-color: var(--card-border-hi); }
+  .quest-step-row:hover { border-color: var(--card-border-hi); background: var(--card-bg-hover); }
   .quest-step-row.active { background: var(--accent-soft); border-color: var(--accent-edge); }
+  .search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .search-wrap svg {
+    position: absolute;
+    left: 10px;
+    width: 14px;
+    height: 14px;
+    color: var(--text-3);
+    pointer-events: none;
+  }
+  .search-wrap .text-input { padding-left: 30px; }
   .select-input {
     height: 34px;
     border-radius: 10px;
     border: 1px solid var(--card-border);
-    background: var(--input-bg);
+    background-color: var(--input-bg);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238e929f' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    appearance: none;
+    -webkit-appearance: none;
     color: var(--text-1);
     font-family: inherit;
     font-size: 12.5px;
-    padding: 0 10px;
+    padding: 0 28px 0 11px;
     outline: none;
+    cursor: pointer;
+    transition: border-color 0.18s ease, background-color 0.18s ease;
+  }
+  .select-input:hover { border-color: var(--card-border-hi); }
+  .select-input:focus { border-color: var(--accent); }
+  .select-input option {
+    background-color: var(--select-option-bg);
+    color: var(--text-1);
+  }
+  .settings-section-head {
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    color: var(--accent-text);
+    padding-bottom: 10px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid var(--divider);
   }
   .bind-table { display: flex; flex-direction: column; }
   .bind-row {
@@ -1194,14 +1528,21 @@
     padding: 5px 11px;
     border-radius: 9px;
     cursor: pointer;
-    transition: all 0.16s;
+    transition: all 0.18s var(--ease-spring);
   }
   .key-btn:hover { border-color: var(--accent); }
   .key-btn.recording {
     background: var(--accent-soft);
     border-color: var(--accent);
     color: var(--accent-text);
-    box-shadow: 0 0 0 3px var(--accent-soft);
+    animation: recordRing 1.4s ease-in-out infinite;
+  }
+  @keyframes recordRing {
+    0%, 100% { box-shadow: 0 0 0 2px var(--accent-soft); }
+    50% { box-shadow: 0 0 0 5px rgba(201, 168, 106, 0.08); }
+  }
+  .guide-step-enter {
+    animation: viewItemIn 0.26s var(--ease-spring);
   }
 
   /* 轻提示 Toast */
@@ -1227,7 +1568,7 @@
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 </style>
 </head>
-<body>
+<body class="view-is-radar">
   <div class="stage-orb a"></div>
   <div class="stage-orb b"></div>
 
@@ -1335,8 +1676,8 @@
           <span class="topbar-sub" id="pageSub">纯本机识图 · 零内存侵入</span>
         </div>
         <div class="topbar-right">
-          <button class="btn accent" id="returnGameBtn" style="display:none" onclick="returnGameAction()">回到游戏</button>
-          <button class="btn primary" id="liveMainBtn" onclick="toggleLive()">开启实时识别</button>
+          <button class="btn accent topbar-live-btn" id="returnGameBtn" style="display:none" onclick="returnGameAction()">回到游戏</button>
+          <button class="btn primary topbar-live-btn" id="liveMainBtn" onclick="toggleLive()">开启实时识别</button>
           <div class="win-ctrls">
             <button class="win-btn" title="最小化到托盘" onclick="showToast('已最小化，按菜单快捷键可随时呼出')">−</button>
             <button class="win-btn close" title="关闭" onclick="showToast('演示原型：不会退出窗口')">×</button>
@@ -1345,64 +1686,68 @@
       </header>
 
       <div class="content">
-        <!-- ===== 页面 1：总览与雷达 ===== -->
+        <!-- ===== 页面 1：总览与雷达（极简居中主控台）===== -->
         <section class="view active" id="view-radar">
-          <div class="hero-card">
-            <div class="hero-left">
-              <div class="hero-kicker">
-                <span>当前目标</span>
-                <span class="tag blue" id="heroProfileTag">存档：主号</span>
-                <span class="tag amber" id="heroDistTag">等待定位</span>
+          <div class="radar-hero" id="radarHero">
+            <div class="hero-status-bar">
+              <span class="tag blue" id="heroProfileTag">存档：主号</span>
+              <span class="tag mint" id="mapStatusTag">● 地图包就绪（1422 点）</span>
+              <span class="tag mint" id="ocrStatusTag">● Windows OCR 就绪</span>
+              <span class="tag" id="hdrChip">● HDR 已关闭</span>
+            </div>
+
+            <div class="hero-center-copy">
+              <div class="hero-title">
+                <span id="heroTargetTitle">寻宝雷达已就绪</span>
+                <span class="tag amber" id="heroDistTag">离线待命</span>
               </div>
-              <div class="hero-title" id="heroTargetTitle">精工宝箱 · 旧港钟楼南侧</div>
               <div class="hero-desc">
                 <span>筛选：<strong id="heroFilterSummary" style="color:var(--text-1)">基础、精工、珍藏宝箱</strong></span>
-                <span>·</span>
-                <span id="heroCoord">坐标 <span class="num">2418, 1304</span></span>
-              </div>
-              <div class="health-strip" style="margin-top:6px">
-                <span class="tag mint" id="mapStatusTag">● 地图包就绪（1422 点）</span>
-                <span class="tag mint" id="ocrStatusTag">● Windows OCR 就绪</span>
-                <span class="tag" id="hdrChip">● HDR 已关闭</span>
+                <span id="heroCoordSep" style="opacity:0.45">·</span>
+                <span id="heroCoord">进街道露出小地图即可自动定位指路</span>
               </div>
             </div>
-            <div style="display:flex;flex-direction:column;gap:8px;flex-shrink:0">
-              <button class="btn" onclick="switchView('targets')">调整筛选目标</button>
-              <button class="btn ghost" onclick="switchView('settings')">预览游戏内灵动岛 ›</button>
+
+            <div class="hero-cta-wrap">
+              <button class="live-hero-btn" id="heroLiveBtn" onclick="toggleLive()">
+                <span class="live-hero-icon" id="heroLiveBtnIcon">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.45"/><circle cx="12" cy="12" r="5" opacity="0.78"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><path d="M12 12l5.6-5.6"/></svg>
+                </span>
+                <span id="heroLiveBtnText">开启实时识别</span>
+              </button>
+              <button class="btn hero-return-btn" id="heroReturnGameBtn" style="display:none" onclick="returnGameAction()">回到游戏</button>
+            </div>
+
+            <div class="hero-quick-links">
+              <button class="btn ghost sm" onclick="switchView('targets')">调整筛选目标</button>
+              <span style="color:var(--divider)">|</span>
+              <button class="btn ghost sm" onclick="switchView('map')">打开交互大地图</button>
+              <span style="color:var(--divider)">|</span>
+              <button class="btn ghost sm" onclick="switchView('settings')">预览游戏内灵动岛 ›</button>
             </div>
           </div>
 
-          <div class="grid-3">
-            <div class="stat-box">
-              <span class="stat-label">已确认点位</span>
-              <span class="stat-value" id="statDone">184 <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ 1422</span></span>
+          <div class="overview-strip" onclick="switchView('records')" title="点击查看详细记录与存档">
+            <div class="ov-metric">
+              <div class="ov-head">
+                <span class="ov-label">已确认收集</span>
+                <span class="ov-val" id="statDone">184 <span class="ov-sub">/ 1422</span></span>
+              </div>
               <div class="stat-bar"><span id="statDoneBar" style="width:12.9%"></span></div>
             </div>
-            <div class="stat-box">
-              <span class="stat-label">路过跳过 / 疑似已开</span>
-              <span class="stat-value" id="statSkip">19 <span style="font-size:12px;font-weight:500;color:var(--text-3)">可随时找回</span></span>
-              <div class="stat-bar"><span id="statSkipBar" style="width:22%;background:var(--amber)"></span></div>
+            <div class="ov-metric compact">
+              <span class="ov-label">跳过 / 疑似已开</span>
+              <span class="ov-val" id="statSkip">19 <span class="ov-sub">可找回</span></span>
+              <div class="stat-bar" style="width:110px"><span id="statSkipBar" style="width:22%;background:var(--amber)"></span></div>
             </div>
-            <div class="stat-box">
-              <span class="stat-label">自动备份保护</span>
-              <span class="stat-value" id="statBackup">10 <span style="font-size:12px;font-weight:500;color:var(--text-3)">份滚动快照</span></span>
-              <div class="stat-bar"><span id="statBackupBar" style="width:100%;background:var(--mint)"></span></div>
+            <div class="ov-metric compact">
+              <span class="ov-label">自动备份</span>
+              <span class="ov-val" id="statBackup">10 <span class="ov-sub">份快照</span></span>
+              <div class="stat-bar" style="width:96px"><span id="statBackupBar" style="width:100%;background:var(--mint)"></span></div>
             </div>
           </div>
 
           <div class="grid-2">
-            <!-- 第二批功能：可刷新采集物倒计时 -->
-            <div class="card">
-              <div class="card-title-row">
-                <div class="card-title">
-                  <span>可刷新采集物倒计时</span>
-                  <span class="tag purple">新功能</span>
-                </div>
-                <span class="card-meta">独立 respawn.json</span>
-              </div>
-              <div class="respawn-list" id="respawnList"></div>
-            </div>
-
             <!-- 最近自动记录 -->
             <div class="card">
               <div class="card-title-row">
@@ -1410,6 +1755,15 @@
                 <button class="btn ghost sm" onclick="switchView('records')">全部记录 ›</button>
               </div>
               <div id="recentRecords"></div>
+            </div>
+
+            <!-- 可刷新采集物倒计时 -->
+            <div class="card">
+              <div class="card-title-row">
+                <div class="card-title">采集物刷新倒计时</div>
+                <span class="card-meta">到期自动恢复显示</span>
+              </div>
+              <div class="respawn-list" id="respawnList"></div>
             </div>
           </div>
         </section>
@@ -1467,7 +1821,10 @@
               </select>
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <input class="text-input" id="questSearch" style="width:165px;height:34px;font-family:inherit" placeholder="搜索任务名 / 角色…" oninput="renderQuests()" />
+              <div class="search-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                <input class="text-input" id="questSearch" style="width:176px;height:34px;font-family:inherit" placeholder="搜索任务名 / 角色…" oninput="renderQuests()" />
+              </div>
               <select class="select-input" id="questPhaseSel" title="当前主线进度" onchange="saveQuestProgress()">
                 <option value="-1">主线：未设</option>
               </select>
@@ -1476,8 +1833,8 @@
 
           <div class="quest-shell">
             <div class="quest-list-box" id="questListBox"></div>
-            <div class="card" id="questDetailBox" style="display:flex;flex-direction:column;gap:12px;min-height:420px">
-              <div style="color:var(--text-3);font-size:13px;padding:24px;text-align:center">点击左侧任务查看接取条件与步骤攻略</div>
+            <div class="card quest-detail-box" id="questDetailBox">
+              <div style="color:var(--text-3);font-size:13px;padding:36px 24px;text-align:center;margin:auto">点击左侧任务查看接取条件与步骤攻略</div>
             </div>
           </div>
         </section>
@@ -1507,14 +1864,11 @@
             </div>
           </div>
 
-          <!-- 第二批功能：路线与筛选分享码 -->
+          <!-- 路线与筛选分享码 -->
           <div class="card">
             <div class="card-title-row" style="margin-bottom:10px">
-              <div class="card-title">
-                <span>路线 / 筛选分享码</span>
-                <span class="tag purple">零服务器</span>
-              </div>
-              <span class="card-meta">压缩短码，复制发给好友即可一键同步同款路线</span>
+              <div class="card-title">路线 / 筛选分享码</div>
+              <span class="card-meta">无需联网，复制短码发给好友即可一键同步同款路线</span>
             </div>
             <div class="share-box">
               <input class="text-input" id="shareCodeInput" readonly placeholder="点击右侧生成当前筛选与路线分享码…" />
@@ -1526,13 +1880,10 @@
 
         <!-- ===== 页面 3：记录与存档 ===== -->
         <section class="view" id="view-records">
-          <!-- 第二批功能：多存档切换 -->
+          <!-- 本地多账号存档 -->
           <div class="card">
             <div class="card-title-row">
-              <div class="card-title">
-                <span>本地多账号存档</span>
-                <span class="tag purple">新功能</span>
-              </div>
+              <div class="card-title">本地多账号存档</div>
               <div style="display:flex;gap:8px">
                 <button class="btn sm" onclick="createProfile()">+ 新建存档</button>
                 <button class="btn sm" onclick="openDataFolder()">打开数据目录</button>
@@ -1624,6 +1975,7 @@
           </div>
 
           <div class="card">
+            <div class="settings-section-head">灵动岛外观与交互</div>
             <div class="setting-row">
               <div>
                 <div class="setting-name">游戏内显示形态</div>
@@ -1678,7 +2030,10 @@
                 <span class="slider-val" id="hudAlphaVal">100%</span>
               </div>
             </div>
+          </div>
 
+          <div class="card">
+            <div class="settings-section-head">路线规划与识别引擎</div>
             <div class="setting-row">
               <div>
                 <div class="setting-name">沿街路线规划</div>
@@ -1721,7 +2076,7 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-name">2D 速度预测定位防抖 <span class="tag purple" style="margin-left:6px">第二批</span></div>
+                <div class="setting-name">2D 速度预测定位防抖</div>
                 <div class="setting-desc">快速转身或图标短暂遮挡时缩小搜索框防丢点（绝不用于自动消箱判定）</div>
               </div>
               <button class="switch on" id="motionSwitch" onclick="toggleMotionPredict(this)"></button>
@@ -1737,7 +2092,10 @@
                 <button data-ocr="ONNX" onclick="setOcrEngine('ONNX', this)">内置 ONNX</button>
               </div>
             </div>
+          </div>
 
+          <div class="card">
+            <div class="settings-section-head">地图包、调试与更新</div>
             <div class="setting-row">
               <div>
                 <div class="setting-name">漏记现场采集 <span id="debugStatus" role="status"></span></div>
@@ -1750,8 +2108,8 @@
 
             <div class="setting-row">
               <div>
-                <div class="setting-name">地图包与版本更新 <span class="tag blue" style="margin-left:6px">仅手动触发</span></div>
-                <div class="setting-desc" id="updateDesc">点「更新地图包」可拖入新版 Web.zip（需自行去原项目发布页下载，本工具与地图作者无合作关系）；平时绝不后台联网</div>
+                <div class="setting-name">地图包与版本更新</div>
+                <div class="setting-desc" id="updateDesc">点「更新地图包」可拖入新版 Web.zip（需自行去原项目发布页下载，本工具与地图作者无合作关系）；仅手动点击时联网检查</div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="btn sm" onclick="updateMapAction()">更新地图包</button>
@@ -1776,7 +2134,7 @@
     </main>
 
     <!-- ===== 3 步交互式新手指引 ===== -->
-    <div class="modal-backdrop" id="guideModal">
+    <div class="modal-backdrop" id="guideModal" onclick="if(event.target===this) closeGuide()">
       <div class="guide-modal">
         <div style="display:flex;align-items:center;justify-content:space-between">
           <div class="step-dots" id="stepDots">
@@ -2022,17 +2380,31 @@
 
     const btn = document.getElementById('liveMainBtn');
     const retBtn = document.getElementById('returnGameBtn');
+    const heroBtn = document.getElementById('heroLiveBtn');
+    const heroBtnText = document.getElementById('heroLiveBtnText');
+    const heroBtnIcon = document.getElementById('heroLiveBtnIcon');
+    const heroRetBtn = document.getElementById('heroReturnGameBtn');
+    const radarHero = document.getElementById('radarHero');
     const pulse = document.getElementById('livePulse');
     const lbl = document.getElementById('liveLabel');
-    if (retBtn) retBtn.style.display = (state.live && state.hasGame) ? 'inline-flex' : 'none';
+    const showReturn = state.live && state.hasGame;
+    if (retBtn) retBtn.style.display = showReturn ? 'inline-flex' : 'none';
+    if (heroRetBtn) heroRetBtn.style.display = showReturn ? 'inline-flex' : 'none';
+    if (radarHero) radarHero.classList.toggle('is-live', state.live);
     if (state.live) {
       btn.textContent = '停止实时识别';
-      btn.className = 'btn danger';
+      btn.className = 'btn danger topbar-live-btn';
+      if (heroBtn) heroBtn.classList.add('running');
+      if (heroBtnText) heroBtnText.textContent = '停止实时识别';
+      if (heroBtnIcon) heroBtnIcon.innerHTML = '<span class="live-hero-dot"></span>';
       pulse.classList.add('on');
       lbl.textContent = state.status || '识别运行中';
     } else {
       btn.textContent = '开启实时识别';
-      btn.className = 'btn primary';
+      btn.className = 'btn primary topbar-live-btn';
+      if (heroBtn) heroBtn.classList.remove('running');
+      if (heroBtnText) heroBtnText.textContent = '开启实时识别';
+      if (heroBtnIcon) heroBtnIcon.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.45"/><circle cx="12" cy="12" r="5" opacity="0.78"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><path d="M12 12l5.6-5.6"/></svg>';
       pulse.classList.remove('on');
       lbl.textContent = '离线待命';
     }
@@ -2061,24 +2433,29 @@
     }
 
     document.getElementById('heroProfileTag').textContent = '存档：' + state.activeProfile;
+    const distEl = document.getElementById('heroDistTag');
     if (state.target) {
       const areaPart = state.target.area ? ` · ${state.target.area}` : '';
       document.getElementById('heroTargetTitle').textContent = `${state.target.name}${areaPart}`;
-      document.getElementById('heroDistTag').textContent = state.target.distance;
+      distEl.textContent = state.target.distance;
+      distEl.className = state.live ? 'tag mint' : 'tag amber';
       document.getElementById('heroCoord').innerHTML = `坐标 <span class="num">${state.target.x}, ${state.target.y}</span>`;
     } else {
-      document.getElementById('heroTargetTitle').textContent = state.live ? '等待游戏小地图定位…' : '点击右上角「开启实时识别」开始寻宝';
-      document.getElementById('heroDistTag').textContent = state.status || '待命';
-      document.getElementById('heroCoord').textContent = '进街道后自动显示最近目标与坐标';
+      document.getElementById('heroTargetTitle').textContent = state.live ? '等待游戏小地图定位…' : '寻宝雷达已就绪';
+      distEl.textContent = state.live ? (state.status || '识别中') : '离线待命';
+      distEl.className = state.live ? 'tag mint' : 'tag';
+      document.getElementById('heroCoord').textContent = state.live
+        ? '切回游戏并露出左上角小地图即可开始指路'
+        : '点击下方按钮开启自动识别与游戏内灵动岛';
     }
 
     document.getElementById('navDoneCount').textContent = state.doneCount;
-    document.getElementById('statDone').innerHTML = `${state.doneCount} <span style="font-size:12px;font-weight:500;color:var(--text-3)">/ ${state.totalSpots}</span>`;
+    document.getElementById('statDone').innerHTML = `${state.doneCount} <span class="ov-sub">/ ${state.totalSpots}</span>`;
     document.getElementById('statDoneBar').style.width = Math.min(100, (state.doneCount / Math.max(1, state.totalSpots) * 100)).toFixed(1) + '%';
     const skipTotal = state.inferredCount + state.deferredCount;
-    document.getElementById('statSkip').innerHTML = `${skipTotal} <span style="font-size:12px;font-weight:500;color:var(--text-3)">可随时找回</span>`;
+    document.getElementById('statSkip').innerHTML = `${skipTotal} <span class="ov-sub">可找回</span>`;
     document.getElementById('statSkipBar').style.width = Math.min(100, skipTotal * 4) + '%';
-    document.getElementById('statBackup').innerHTML = `${state.backupsCount} <span style="font-size:12px;font-weight:500;color:var(--text-3)">份滚动快照</span>`;
+    document.getElementById('statBackup').innerHTML = `${state.backupsCount} <span class="ov-sub">份快照</span>`;
     document.getElementById('statBackupBar').style.width = Math.min(100, state.backupsCount * 10) + '%';
 
     document.getElementById('motionSwitch').classList.toggle('on', state.motionPredict);
@@ -2135,6 +2512,7 @@
       renderBindings();
     }
     state.view = name;
+    document.body.classList.toggle('view-is-radar', name === 'radar');
     document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.view === name));
     syncNavIndicator();
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
@@ -2270,6 +2648,13 @@
     const count = state.selected.size;
     document.getElementById('navFilterCount').textContent = count;
     document.getElementById('selectedSummaryBadge').textContent = `已选 ${count} 类 · 自动保存`;
+    Object.entries(state.presets).forEach(([pName, p]) => {
+      const btn = document.getElementById('preset-' + pName);
+      if (!btn) return;
+      const items = p.items || [];
+      const exact = items.length === count && items.every(x => state.selected.has(x));
+      btn.classList.toggle('active', exact);
+    });
     const list = [...state.selected];
     document.getElementById('heroFilterSummary').textContent =
       count === 0 ? '未选择目标' :
@@ -2353,7 +2738,7 @@
     grid.innerHTML = state.profiles.map((p, idx) => {
       const act = p.id === state.activeProfile;
       return `
-        <div class="stat-box" style="cursor:pointer;${act ? 'border-color:var(--accent);background:var(--accent-soft)' : ''}" onclick="switchProfileByIndex(${idx})">
+        <div class="stat-box clickable" style="cursor:pointer;${act ? 'border-color:var(--accent-edge);background:var(--accent-soft)' : ''}" onclick="switchProfileByIndex(${idx})">
           <div style="display:flex;align-items:center;justify-content:space-between">
             <strong style="font-size:14px">${escHtml(p.id)}</strong>
             ${act ? '<span class="tag blue">当前</span>' : '<span class="tag">切换</span>'}
@@ -3195,7 +3580,12 @@
   }
 
   window.addEventListener('keydown', e => {
-    if (!recordingTarget) return;
+    if (!recordingTarget) {
+      if (e.key === 'Escape' && document.getElementById('guideModal')?.classList.contains('open')) {
+        closeGuide();
+      }
+      return;
+    }
     e.preventDefault();
     if (e.key === 'Escape') {
       recordingTarget = null;
@@ -3287,11 +3677,13 @@
       d.className = i === state.guideStep ? 'active' : (i < state.guideStep ? 'done' : '');
     });
     document.getElementById('guideBody').innerHTML = `
-      <div>
-        <div style="font-size:19px;font-weight:700;letter-spacing:-0.02em">${s.title}</div>
-        <div style="font-size:12.5px;color:var(--text-2);margin-top:4px">${s.sub}</div>
+      <div class="guide-step-enter" style="display:flex;flex-direction:column;gap:14px">
+        <div>
+          <div style="font-size:19px;font-weight:700;letter-spacing:-0.02em">${s.title}</div>
+          <div style="font-size:12.5px;color:var(--text-2);margin-top:4px">${s.sub}</div>
+        </div>
+        ${s.render()}
       </div>
-      ${s.render()}
     `;
     document.getElementById('guidePrev').style.visibility = state.guideStep > 0 ? 'visible' : 'hidden';
     document.getElementById('guideNext').textContent = state.guideStep === 2 ? '开始寻宝' : '下一步';
