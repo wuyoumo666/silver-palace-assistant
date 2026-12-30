@@ -1,4 +1,4 @@
-"""游戏内可点击和拖动的透明窗口，拖动时不激活。采用全帧 2x 抗锯齿九宫格与 Apple 呼吸感弹簧引擎。"""
+"""游戏内可拖动、不激活的逐像素透明窗口。九宫格壳体和可打断的开合弹簧。"""
 from functools import lru_cache
 import ctypes as ct
 import math
@@ -10,9 +10,8 @@ import win32con as wc
 import win32gui as gui
 from PIL import Image, ImageChops, ImageDraw
 from island import Island, aura_glow, header_mood, hold_ring, icon, icon_kind, HEAD_H
-from docking import place, snap
-from capture import map_box
-from theme import render_surface
+from docking import Position, banner_top, place, snap
+from capture import Rect, map_box
 
 NO_ACTIVATE = 0x08000000
 PASS_THROUGH = wc.WS_EX_TRANSPARENT | NO_ACTIVATE
@@ -53,10 +52,21 @@ def _target_frame_ms() -> float:
     return 1000.0 / fps
 
 
+def _island_scale(frame: Rect, position: Position, user_scale: float) -> float:
+    _, _, w, h = frame
+    scale = min(2.0, max(0.75, min(w / 1760, h / 990) * user_scale))
+    if position is None:
+        # 游戏 UI 可缩小到 80%，独立放大的胶囊仍要给横幅留出整个采集区。
+        margin = max(1, round(2 * min(w / 1920, h / 1080)))
+        scale = min(scale, max(1, banner_top(frame) - margin) / HEAD_H)
+    return scale
+
+
 class Surface:
     def __init__(self):
         flags = NO_ACTIVATE | wc.WS_EX_TOOLWINDOW | wc.WS_EX_LAYERED
         self.anchor = self.drag = self.pending = self.minus = None
+        self.bounds: Rect | None = None
         cls = gui.WNDCLASS()
         self.name = cls.lpszClassName = 'RadarGuide' + str(id(self))
         cls.hInstance = gui.GetModuleHandle(None)
@@ -100,9 +110,10 @@ class Surface:
         elif self.anchor:
             x, y = (a - b for a, b in zip(pos, self.anchor))
             if self.drag or max(abs(x), abs(y)) >= 4:
-                a, b, _, _ = gui.GetWindowRect(hwnd)
+                a, b, right, bottom = gui.GetWindowRect(hwnd)
                 self.drag = a + x, b + y
                 gui.SetWindowPos(hwnd, 0, *self.drag, 0, 0, wc.SWP_NOACTIVATE | wc.SWP_NOSIZE | wc.SWP_NOZORDER)
+                self.bounds = (a + x, b + y, right + x, bottom + y)
             if msg == wc.WM_LBUTTONUP:
                 if self.drag:
                     self.pending = self.drag
@@ -136,6 +147,8 @@ class Surface:
         raw = im.convert('RGBa').tobytes('raw', 'BGRa', self.capacity[0] * 4)
         ct.memmove(self.bits, raw, len(raw))
         gui.UpdateLayeredWindow(self.hwnd, 0, origin, (w, h), self.dc, (0, 0), 0, (0, 0, 255, 1), 2)
+        x, y = origin
+        self.bounds = (x, y, x + w, y + h)
         if not gui.IsWindowVisible(self.hwnd):
             gui.SetWindowPos(self.hwnd, wc.HWND_TOPMOST, 0, 0, 0, 0, wc.SWP_NOACTIVATE |
                              wc.SWP_SHOWWINDOW | wc.SWP_NOMOVE | wc.SWP_NOSIZE)
@@ -222,7 +235,21 @@ def ease_close(t: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=20)
+def _shell_masks(size: int, radius: int, stroke: int) -> tuple[Image.Image, ...]:
+    """4 倍采样仅发生在小母片半径变化时，明暗变化复用同一组轮廓。"""
+    n, r, line = 4 * size, 4 * radius, 4 * stroke
+    masks = []
+    for inset, weight in ((0, 0), (0, line), (line, max(2, line // 2))):
+        mask = Image.new('L', (n, n))
+        ImageDraw.Draw(mask).rounded_rectangle(
+            (inset, inset, n - 1 - inset, n - 1 - inset), max(0, r - inset),
+            fill=None if weight else 255, outline=255, width=weight)
+        masks.append(mask.resize((size, size), Image.Resampling.LANCZOS))
+    return tuple(masks)
+
+
+@lru_cache(maxsize=32)
 def _shell_template(
     radius: int,
     stroke: int,
@@ -231,22 +258,25 @@ def _shell_template(
     outline_top: tuple[int, int, int, int],
     outline_bot: tuple[int, int, int, int],
 ) -> tuple[Image.Image, int]:
-    """预缓存 2x 超采样九宫格母片：动画全程保持真抗锯齿，单帧拉伸拼壳 <0.8ms，彻底消灭锯齿与结束帧闪变。"""
+    """外沿反光与内侧暗边分别合成，整个母片按用户选择的透明度裁切。"""
     edge = max(radius + stroke + 4, 8)
     size = edge * 2 + 4
-    tpl = render_surface(
-        size,
-        size,
-        radius,
-        fill=fill_top,
-        fill_bottom=fill_bot,
-        outline=outline_top,
-        outline_bottom=outline_bot,
-        glint=None,
-        stroke=stroke,
-        depth_lip=1,
-        shadow_rgba=(4, 6, 12, 138),
-    )
+    face, rim, inner = _shell_masks(size, radius, stroke)
+
+    def gradient(top: tuple, bottom: tuple) -> Image.Image:
+        # 收起时会略去母片中间数行，留一段相同颜色避免上下两半出现接缝。
+        mid = tuple((a + b) // 2 for a, b in zip(top, bottom))
+        sample = Image.new('RGBA', (1, 4))
+        sample.putdata([top, mid, mid, bottom])
+        column = sample.resize((1, size), Image.Resampling.BILINEAR)
+        return column.resize((size, size), Image.Resampling.NEAREST)
+
+    tpl = gradient(fill_top, fill_bot)
+    highlight = gradient(outline_top, outline_bot)
+    highlight.putalpha(ImageChops.multiply(highlight.getchannel('A'), rim))
+    tpl.alpha_composite(highlight)
+    tpl.paste((0, 0, 2, fill_top[3]), mask=inner)
+    tpl.putalpha(ImageChops.multiply(tpl.getchannel('A'), face))
     return tpl, edge
 
 
@@ -261,16 +291,16 @@ def _build_shell(
     outline_bot: tuple[int, int, int, int],
     glint_alpha: int,
 ) -> Image.Image:
-    """用 2x 抗锯齿九宫格快速拼接任意尺寸液态胶囊壳体，并叠加两端渐隐的柔光玻璃顶高光。"""
+    """九宫格四角保留原始采样，中间只拉伸像素相同的截面。"""
     w, h = max(4, width), max(4, height)
     r = max(2, min(radius, min(w, h) // 2))
-    # 把相近 alpha 量化到 8 步长，动画全程 100% 命中 2x 九宫格母片缓存，避免中途重建超采样底图
+    # 透明度按 8 级步长量化，避免弹簧的细微变化挤掉常用母片。
     q = lambda rgba: (rgba[0], rgba[1], rgba[2], (rgba[3] // 8) * 8)
     tpl, edge = _shell_template(r, stroke, q(fill_top), q(fill_bot), q(outline_top), q(outline_bot))
     tw, th = tpl.size
     ew = min(edge, w // 2)
     eh = min(edge, h // 2)
-    out = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    out = Image.new('RGBA', (w, h), tpl.getpixel((edge, edge)))
     # 四角
     out.paste(tpl.crop((0, 0, ew, eh)), (0, 0))
     out.paste(tpl.crop((tw - ew, 0, tw, eh)), (w - ew, 0))
@@ -286,38 +316,34 @@ def _build_shell(
     if mid_h > 0:
         out.paste(tpl.crop((0, edge, ew, edge + 1)).resize((ew, mid_h), Image.Resampling.NEAREST), (0, eh))
         out.paste(tpl.crop((tw - ew, edge, tw, edge + 1)).resize((ew, mid_h), Image.Resampling.NEAREST), (w - ew, eh))
-    # 中央垂直渐变填充：先 1xN 纵向线性插值，再 NEAREST 横向平铺，像素完全等价且速度提升 ~15x
-    if mid_w > 0 and mid_h > 0:
-        col = tpl.crop((edge, eh, edge + 1, th - eh)).resize((1, mid_h), Image.Resampling.BILINEAR)
-        out.paste(col.resize((mid_w, mid_h), Image.Resampling.NEAREST), (ew, eh))
-    # 顶部两端渐隐柔光玻璃弧光（告别生硬 1px 死白横线）
-    span = w - 2 * r - 6
+    span = (w - 2 * r - 6) // 4 * 4
     if span > 12 and glint_alpha > 4:
-        glint_bar = _top_glint(span, max(1, stroke), (glint_alpha // 4) * 4)
-        out.alpha_composite(glint_bar, (r + 3, max(1, stroke)))
+        glint_bar = _top_glint(span, stroke, (glint_alpha // 4) * 4)
+        out.alpha_composite(glint_bar, ((w - span) // 2, stroke))
     return out
 
 
-# 转向时只有箭头在转，保留一张收起态的空白底图即可。
-_header_shell = lru_cache(maxsize=1)(_build_shell)
+@lru_cache(maxsize=12)
+def _glint_curve(thickness: int, alpha: int) -> Image.Image:
+    h = thickness * 4
+    mask = Image.new('L', (512, 3 * h))
+    d = ImageDraw.Draw(mask)
+    for x in range(mask.width):
+        t = (2 * x / (mask.width - 1) - 1) ** 2
+        y = round(h * (0.2 + 1.8 * t))
+        d.line((x, y, x, y + h - 1), round(alpha * (1 - t) ** 3))
+    return mask.resize((128, 3 * thickness), Image.Resampling.LANCZOS)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=24)
 def _top_glint(span: int, thickness: int, alpha: int) -> Image.Image:
-    """两端渐隐的 Apple 液态玻璃顶部微弧高光条。"""
-    im = Image.new('RGBA', (span, thickness + 1), (0, 0, 0, 0))
-    px = im.load()
-    half = span / 2.0
-    for x in range(span):
-        t = 1.0 - abs(x - half) / max(1.0, half)
-        a = round(alpha * (t ** 1.35))
-        if a > 1:
-            for y in range(thickness):
-                px[x, y] = (255, 255, 255, a)
+    mask = _glint_curve(thickness, alpha)
+    im = Image.new('RGBA', (span, mask.height), (243, 247, 255))
+    im.putalpha(mask.resize(im.size, Image.Resampling.BILINEAR))
     return im
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=24)
 def _aura_mask(width: int, height: int, radius: int, round_bottom: bool) -> Image.Image:
     """2x 抗锯齿光晕蒙版：展开态仅裁切顶圆角（复用同一张缓存），折叠态裁切全胶囊圆角。"""
     s = 2
@@ -332,7 +358,7 @@ def _aura_mask(width: int, height: int, radius: int, round_bottom: bool) -> Imag
     return mask.resize((width, height), Image.Resampling.LANCZOS)
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=24)
 def _clipped_aura(h: int, mood: str, gw: int, gh: int, radius: int, round_bottom: bool,
                   round_left: bool, strength_q: int = 21) -> Image.Image:
     """直接缓存已按圆角裁切并调好强度的情绪光晕贴片，动画期间 0 次整宽蒙版与拷贝。"""
@@ -400,16 +426,60 @@ def _soft_crop_body(body: Image.Image, width: int, visible_h: int, fade: float) 
 
 
 def _mood_outline(mood: str, p: float, pulse: float) -> tuple[int, int, int, int]:
-    boost = min(84, round(max(0.0, pulse) * 860))
+    boost = min(48, round(max(0.0, pulse) * 640))
     if mood == 'ok':
-        return (56, 218, 98, min(224, round(112 + 28 * p + boost)))
+        return (117, 230, 156, round(88 + 16 * p + boost))
     if mood == 'near':
-        return (92, 224, 140, min(204, round(98 + 24 * p + boost)))
-    if mood == 'code':
-        return (246, 214, 140, min(210, round(102 + 26 * p + boost)))
+        return (138, 228, 179, round(72 + 16 * p + boost))
+    if mood in ('code', 'area'):
+        return (250, 215, 151, round(80 + 16 * p + boost))
     if mood == 'search':
-        return (164, 198, 250, min(180, round(78 + 22 * p + boost)))
-    return (219, 185, 118, min(192, round(74 + 26 * p + boost)))
+        return (176, 204, 248, round(60 + 12 * p + boost))
+    return (226, 221, 211, round(54 + 12 * p + boost))
+
+
+def _lit_shell(width: int, height: int, h: int, radius: int, mood: str, gx: int,
+               p: float, pulse: float, bg_alpha: float) -> Image.Image:
+    stroke = max(1, round(h / 42))
+
+    outline_top = _mood_outline(mood, p, pulse)
+    outline_bot = (193, 206, 230, round(24 + 8 * p + max(0.0, pulse) * 140))
+    # 透明度仅作用在黑曜石背景壳体，保证实景示意图、小地图、图标和文字始终 100% 清晰不透明
+    bg_k = max(0.35, min(1.0, float(bg_alpha)))
+    top_a = round((242 + 6 * p) * bg_k)
+    bot_a = round((248 + 4 * p) * bg_k)
+    fill_top = (9, 15, 15, top_a) if mood in ('ok', 'near') else (12, 13, 17, top_a)
+    fill_bot = (3, 4, 7, bot_a)
+    glint_a = min(64, round(28 + 8 * p + max(0.0, pulse) * 220))
+
+    im = _build_shell(width, height, radius, stroke, fill_top, fill_bot, outline_top, outline_bot, glint_a)
+
+    # 纵深呼吸情绪光晕：直接复用已裁切圆角且含强度的局部缓存贴片，省去每帧蒙版与拷贝
+    if width > h + 4:
+        glow = aura_glow(h, mood)
+        gw = min(glow.width, max(1, width - gx))
+        gh = min(glow.height, height)
+        q_gh = gh if gh >= height or gh == glow.height else max(4, (gh // 4) * 4)
+        strength_q = min(25, round(min(1.0, 0.84 + max(0.0, pulse) * 4.4) * 25))
+        clipped = _clipped_aura(h, mood, gw, q_gh, radius, q_gh >= height, gx == 0, strength_q)
+        im.alpha_composite(clipped, (gx, 0))
+    return im
+
+
+# 转向时仅箭头在动，收起态复用一张已合成光晕的底图，文字和进度不写入缓存。
+_header_shell = lru_cache(maxsize=1)(_lit_shell)
+
+
+@lru_cache(maxsize=16)
+def _countdown(width: int, height: int, step: int, emerald: bool) -> Image.Image:
+    # 先画在透明贴片上再合成，避免低透明度底槽直接挖穿黑色壳体。
+    im = Image.new('RGBA', (width, height))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 0, width - 1, height - 1), height / 2, fill=(235, 241, 255, 24))
+    fill = max(height, round(width * step / 100))
+    color = (125, 233, 155, 136) if emerald else (238, 206, 142, 126)
+    d.rounded_rectangle((0, 0, fill - 1, height - 1), height / 2, fill=color)
+    return im
 
 
 def _paste_clamped(dst: Image.Image, src: Image.Image, x: int, y: int):
@@ -475,7 +545,8 @@ def compose(
 
     height = h
     if body_h > 0 and p_raw > 0:
-        h_t = (p * p * (3.0 - 2.0 * p) if p < 0.28 else p) + overshoot * 0.48
+        # 在 28% 处与弹簧位移、速度连续衔接，避免跨过分段点时高度跳一截。
+        h_t = p * (1 - max(0., 1 - p / .28) ** 2) + overshoot * .48
         height += round((body_h + h * 0.16) * h_t)
 
     # 呼吸脉冲：轻柔同步膨胀宽度与轻微高度，让灵动岛有真实的“呼吸肉感”
@@ -486,31 +557,9 @@ def compose(
 
     # 圆角从纯圆胶囊（h/2）柔滑过渡到 Apple 大圆角卡片
     radius = min(min(width, height) // 2, round(h * (0.5 - 0.12 * p)))
-    stroke = max(1, round(h / 42))
-
-    outline_top = _mood_outline(mood, p, pulse)
-    outline_bot = (255, 255, 255, min(64, round(24 + 12 * p + max(0.0, pulse) * 180)))
-    # 透明度仅作用在黑曜石背景壳体，保证实景示意图、小地图、图标和文字始终 100% 清晰不透明
-    bg_k = max(0.35, min(1.0, float(bg_alpha)))
-    top_a = max(48, round((232 + 12 * p) * bg_k))
-    bot_a = max(56, round((244 + 7 * p) * bg_k))
-    fill_top = (15, 22, 24, top_a) if mood in ('ok', 'near') else (17, 20, 28, top_a)
-    fill_bot = (9, 12, 18, bot_a)
-    glint_a = min(108, round(50 + 18 * p + max(0.0, pulse) * 380))
-
-    shell = (width, height, radius, stroke, fill_top, fill_bot, outline_top, outline_bot, glint_a)
-    im = _header_shell(*shell).copy() if height == h and not pulse else _build_shell(*shell)
-
-    # 纵深呼吸情绪光晕：直接复用已裁切圆角且含强度的局部缓存贴片，省去每帧蒙版与拷贝
-    if width > h + 4:
-        glow = aura_glow(h, mood)
-        gx = max(0, (width - base_w) // 2) if centered_head else 0
-        gw = min(glow.width, max(1, width - gx))
-        gh = min(glow.height, height)
-        q_gh = gh if gh >= height or gh == glow.height else max(4, (gh // 4) * 4)
-        strength_q = min(25, round(min(1.0, 0.84 + max(0.0, pulse) * 4.4) * 25))
-        clipped = _clipped_aura(h, mood, gw, q_gh, radius, q_gh >= height, gx == 0, strength_q)
-        im.alpha_composite(clipped, (gx, 0))
+    gx = max(0, (width - base_w) // 2) if centered_head else 0
+    shell = (width, height, h, radius, mood, gx, p, pulse, bg_alpha)
+    im = _header_shell(*shell).copy() if height == h and not pulse else _lit_shell(*shell)
 
     # 展开内容区：错峰柔滑浮现 + 底部羽化裁切
     if body and p > 0:
@@ -523,18 +572,13 @@ def compose(
                 part = _soft_crop_body(body, width, bottom, fade)
                 _paste_clamped(im, part, (width - part.width) // 2, top)
         # 展开态自动收起倒计时细线（底部极克制 1.5px 柔光条，提前提示剩余停留时间）
-        if p > 0.72 and peek_rem is not None and peek_rem > 0.01:
-            margin = max(radius, round(h * 0.42))
+        if p > 0.98 and peek_rem is not None and peek_rem > 0.01:
+            margin = max(radius, round(h * 0.56))
             track_w = width - 2 * margin
             if track_w > 24:
-                bar_h = max(1, round(h * 0.04))
-                bar_y = height - max(3, stroke + 2) - bar_h
-                bar_d = ImageDraw.Draw(im, 'RGBA')
-                bar_d.rounded_rectangle((margin, bar_y, margin + track_w, bar_y + bar_h), bar_h,
-                                        fill=(255, 255, 255, 22))
-                fill_w = max(bar_h * 2, round(track_w * min(1.0, peek_rem)))
-                bar_col = (125, 233, 155, 165) if mood in ('ok', 'near') else (238, 206, 142, 155)
-                bar_d.rounded_rectangle((margin, bar_y, margin + fill_w, bar_y + bar_h), bar_h, fill=bar_col)
+                bar_h = max(1, round(h * 0.034))
+                bar = _countdown(track_w, bar_h, round(100 * min(1., peek_rem)), mood in ('ok', 'near'))
+                im.alpha_composite(bar, (margin, height - max(4, round(h * .14))))
 
     # 顶部标题栏绘制：支持「徽章稳住、仅文字柔和交叉淡入」+「左锚定不漂移」
     if badge is not None:
@@ -549,10 +593,12 @@ def compose(
             ring = hold_ring(badge.height, max(1, min(50, round(hold_frac * 50))), hold_emerald)
             _paste_clamped(im, ring, offset_x + pad_l, 0)
         if prev_text is not None and text_layer is not None and head_fade < 0.995:
-            out_a = (1.0 - head_fade) ** 1.6
-            in_a = ease(head_fade)
-            _paste_clamped(im, _tint_alpha(prev_text, out_a), offset_x + text_x, -round(head_fade * h * 0.09))
-            _paste_clamped(im, _tint_alpha(text_layer, in_a), offset_x + text_x, round((1.0 - in_a) * h * 0.09))
+            out_a = 1 - ease_close(head_fade / .5)
+            in_a = ease_close((head_fade - .35) / .55)
+            if out_a > 0:
+                _paste_clamped(im, _tint_alpha(prev_text, out_a), offset_x + text_x, -round(head_fade * h * .15))
+            if in_a > 0:
+                _paste_clamped(im, _tint_alpha(text_layer, in_a), offset_x + text_x, round((1 - in_a) * h * .1))
         elif text_layer is not None:
             _paste_clamped(im, text_layer, offset_x + text_x, 0)
         if minus_layer is not None:
@@ -588,15 +634,15 @@ def _headline(text: str) -> str:
 @lru_cache(maxsize=24)
 def _minus_pill(extra: int, height: int, scale: float) -> Image.Image:
     """克制柔和的角落收起圆囊按钮，不喧宾夺主。"""
-    im = Image.new('RGBA', (extra, height), (0, 0, 0, 0))
+    im = Image.new('RGBA', (4 * extra, 4 * height))
     d = ImageDraw.Draw(im)
-    r = max(6, round(10 * scale))
-    cx = round(extra * 0.44)
-    cy = height // 2
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255, 16), outline=(255, 255, 255, 30), width=1)
-    hw = max(3, round(4.2 * scale))
-    d.line((cx - hw, cy, cx + hw, cy), fill=(210, 214, 224, 210), width=max(1, round(1.5 * scale)))
-    return im
+    cx, cy = round(im.width * .44), im.height // 2
+    r = min(cx - 2, round(40 * scale))
+    d.ellipse((cx - r, cy - r, cx + r - 1, cy + r - 1), fill=(255, 255, 255, 16),
+              outline=(255, 255, 255, 30), width=max(2, round(3 * scale)))
+    hw, hh = round(17 * scale), max(2, round(3 * scale))
+    d.rounded_rectangle((cx - hw, cy - hh, cx + hw - 1, cy + hh - 1), hh, fill=(210, 214, 224, 210))
+    return im.resize((extra, height), Image.Resampling.LANCZOS)
 
 
 def _combine_head(badge: Image.Image, text_im: Image.Image | None, full_w: int, scale: float) -> Image.Image:
@@ -612,7 +658,7 @@ def _combine_head(badge: Image.Image, text_im: Image.Image | None, full_w: int, 
 class Guide:
     def __init__(self, radar):
         self.r = radar
-        self.surface = self.job = self.bounds = None
+        self.surface = self.job = None
         self.head = self.body = self.key = self.content = None
         self.badge: Image.Image | None = None
         self.text_layer: Image.Image | None = None
@@ -646,6 +692,10 @@ class Guide:
         self._timer = _HiResTimer()
         self._frame_ms = _target_frame_ms()
 
+    @property
+    def bounds(self) -> Rect | None:
+        return self.surface.bounds if self.surface else None
+
     def _cancel_preview(self):
         if self._preview_job is not None:
             try:
@@ -669,7 +719,8 @@ class Guide:
             if self.surface.anchor:
                 gui.ReleaseCapture()
             gui.ShowWindow(self.surface.hwnd, wc.SW_HIDE)
-        self.bounds = self.key = self.body = self.content = self.head = self.prev_head = None
+            self.surface.bounds = None
+        self.key = self.body = self.content = self.head = self.prev_head = None
         self.badge = self.text_layer = self.prev_text = None
         self.head_full_w = 0
         self.level = self.goal = 0.0
@@ -702,21 +753,25 @@ class Guide:
             return
         if action == 'menu':
             r.play.toggle()
-        elif action == 'collapse':
+        elif action in ('collapse', 'minimize'):
             if r.play.peek:
-                r.play.peek = None
-                r.play.peek_total = 0.0
+                r.play.collapse()
                 r.update_guide()
-        elif action == 'minimize':
-            if r.play.peek:
-                r.play.peek = None
-                r.play.peek_total = 0.0
-                r.update_guide()
-            else:
+            elif action == 'minimize':
                 r.minimize()
         else:
-            r.pad.position = snap(r.frame_rect, *action)
+            left, _, right, _ = surface.bounds
+            r.pad.position = snap(r.frame_rect, *action, right - left)
             r.pad.save()
+            self.reposition()
+
+    def reposition(self) -> None:
+        if not self._head_args:
+            return
+        pad = self.r.pad
+        if self._head_args[0] != _island_scale(self.r.frame_rect, pad.position, pad.hud_scale):
+            self.show(*self.key[:3])
+        else:
             self.present()
 
     def _angle_animating(self) -> bool:
@@ -753,11 +808,9 @@ class Guide:
         return float(base_w)
 
     def _is_centered_anchor(self) -> bool:
-        """只有拖动到屏幕中段顶部时才居中展开；默认小地图旁或偏左位保持左锚定，标题纹丝不动。"""
+        """默认位置和中段自定义位置对称展开，竖栏与边缘位置保持左锚定。"""
         pos = self.r.pad.position
-        if pos is None or pos == 'left':
-            return False
-        return 0.34 <= pos[0] <= 0.66
+        return pos is None or (pos != 'left' and 0.34 <= pos[0] <= 0.66)
 
     def _map_ready(self, ui: Island) -> bool:
         r = self.r
@@ -788,23 +841,52 @@ class Guide:
         turned = abs(_shortest_angle(self.last_map_fix.angle, fix.angle))
         return moved >= 2.0 or turned >= 3.0
 
+    def guard_banner(self, interaction: bool = False) -> None:
+        """识别早于本轮路线刷新，紧急让出横幅时不等收起动画的最后一帧。"""
+        if not self.content or self.content[0] != 'area':
+            return
+        r = self.r
+        near = r.fix and r.boxes and r.play.scene_distance(r.boxes[0][1]) <= 16
+        if not (interaction or near or r.play.area_blocked()):
+            return
+        if r.play.peek == 'area':
+            r.play.collapse()
+        self.level = self.goal = 0.0
+        self.level_spring.snap(0.0)
+        self.body_h_spring.snap(0.0)
+        self.body = self.content = None
+        self.present(clear_banner=True)
+
+    def _body_key(self, mode: str, scale: float, now: float) -> tuple:
+        r = self.r
+        if mode == 'area':
+            return mode, scale, r.play.area_progress, r.pad.chests
+        ids = () if mode == 'quest' else tuple(row[1] for row in r.boxes[:1 if mode == 'scene' else 3])
+        fix_key = None
+        if mode == 'map':
+            fix_key = r.fix if self._should_refresh_map_body(r.fix, now) else self.last_map_fix
+        device = r.play.active_device() if hasattr(r.play, 'active_device') else r.play.device
+        return mode, scale, ids, r.atlas.entry, r.tracker.current, r.tracker.step, fix_key, device
+
     def show(self, text: str, dx: float, dy: float):
         r = self.r
         if not r.frame_rect or not r.play.hwnd or gui.GetForegroundWindow() != r.play.hwnd:
             self.hide()
             return
         self._cancel_preview()
-        x, y, w, h = r.frame_rect
         user_scale = getattr(r.pad, 'hud_scale', 1.0)
-        scale = min(2.0, max(0.75, min(w / 1760, h / 990) * user_scale))
+        scale = _island_scale(r.frame_rect, r.pad.position, user_scale)
         ui = Island(scale)
-        mode = r.play.peek if r.play.peek == 'quest' or (r.fix and r.boxes) else None
-        if not self._map_ready(ui) and mode == 'map':
+        mode = r.play.peek if r.play.peek in ('quest', 'area') or (r.fix and r.boxes) else None
+        card = ui if scale >= .75 else Island(.75)
+        if mode != 'area' and not self._map_ready(card) and mode == 'map':
             if self._map_job is None:
                 self._map_job = r.root.after(12, self._resume_map)
             mode = None
-        area = r.current_area() if text and r.play.mode != '仅箭头' and mode != 'quest' else ''
-        key = (text, dx, dy, r.frame_rect, area, round(user_scale, 2))
+        if not mode and self.content and self.content[0] == 'area':
+            self.guard_banner()
+        area = r.current_area() if text and r.play.mode != '仅箭头' and mode not in ('quest', 'area') else ''
+        key = (text, dx, dy, r.frame_rect, area, scale)
         changed = key != self.key
         now = time.perf_counter()
         first_appear = self.bounds is None
@@ -820,7 +902,7 @@ class Guide:
                 and not text.startswith(('暂无目标', '定位中', '等待定位', '已记录', '已自动记录', '已撤销', '顺路跳过', '已补记'))
                 and not text.endswith(('已记', '已收'))
             )
-            if area and area != text and not r.play.hint and not r.reward_active():
+            if area and area != text and not text.startswith('您已进入 ') and not r.play.hint and not r.reward_active():
                 text = area + ' · ' + text
             self.mood = header_mood(text, dx, dy)
             self._head_args = (scale, text, dx, dy)
@@ -865,20 +947,10 @@ class Guide:
                     self.pulse_spring.kick(0.55)
 
         if mode:
-            ids = () if mode == 'quest' else tuple(row[1] for row in r.boxes[:1 if mode == 'scene' else 3])
-            # 展开地图期间节流底图重绘，避免每走一步把弹簧帧率拖垮
-            fix_key = None
-            if mode == 'map':
-                if self._should_refresh_map_body(r.fix, now):
-                    fix_key = r.fix
-                else:
-                    fix_key = self.last_map_fix
-            device = r.play.active_device() if hasattr(r.play, 'active_device') else r.play.device
-            content = (mode, scale, ids, r.atlas.entry, r.tracker.current, r.tracker.step,
-                       fix_key, device)
+            content = self._body_key(mode, card.scale, now)
             if self.content != content:
                 prev_body = self.body
-                self.body = ui.body(r, mode)
+                self.body = card.body(r, mode)
                 self.content = content
                 if mode == 'map':
                     self.last_map_body = now
@@ -999,11 +1071,21 @@ class Guide:
             frame = ui.rail(head_for_rail, text, w, mh, self.mood, bg_alpha=bg_alpha)
             return frame, (0, mh - p(25), w, mh)
 
-        extra = self._minus_extra(self.head.width, scale)
-        minus_img = _minus_pill(extra, self.head.height, scale) if extra else None
-        base_w = self.head.width + extra
-
         centered = self._is_centered_anchor()
+        extra = self._minus_extra(self.head.width, scale)
+        base_w = self.head.width + extra
+        minus_alpha = 1.
+        if centered and self.prev_head and self.prev_text and self.head_fade < 1:
+            # 居中短标题不能一上来就用新锚点，否则淡出的长距离会撞上收起键。
+            old_extra = self._minus_extra(self.prev_head.width, scale)
+            old_w = self.prev_head.width + old_extra
+            blend = ease_close((self.head_fade - .25) / .5)
+            base_w = round(old_w + (base_w - old_w) * blend)
+            if old_extra != extra:
+                minus_alpha = ease_close(abs(2 * self.head_fade - 1))
+                if self.head_fade < .5:
+                    extra = old_extra
+        minus_img = _tint_alpha(_minus_pill(extra, self.head.height, scale), minus_alpha) if extra else None
         w_override = round(self.width_spring.value) if self.width_spring.value > 0 else None
         bh_override = round(self.body_h_spring.value) if (self.body and self.body_h_spring.value > 0) else None
         hold_frac, hold_emerald = r.play.hold_progress() if hasattr(r.play, 'hold_progress') else (0.0, False)
@@ -1038,20 +1120,21 @@ class Guide:
             minus = None
         return frame, minus
 
-    def present(self):
+    def present(self, *, clear_banner: bool = False):
         if not self.r.play.hwnd or gui.GetForegroundWindow() != self.r.play.hwnd:
             self.hide()
             return
         if not self.surface:
             self.surface = Surface()
-        if self.surface.anchor:
+        held = self.surface.anchor or isinstance(self.surface.pending, tuple)
+        if held and not clear_banner:
             return
         self.surface.set_passthrough(bool(getattr(self.r.pad, 'hud_lock', False)))
         frame, self.surface.minus = self.layout()
         base_h = self.head.height if self.head else 0
-        left, y = place(self.r.frame_rect, frame.size, self.r.pad.position, base_h)
-        self.surface.present(frame, (left, y))
-        self.bounds = (left, y, left + frame.width, y + frame.height)
+        # 拖动中仅缩回卡片，保持鼠标下的实际位置，松手再计算吸附。
+        origin = self.bounds[:2] if held else place(self.r.frame_rect, frame.size, self.r.pad.position, base_h)
+        self.surface.present(frame, origin)
 
     def preview_desktop(self, seconds: float = 3.2):
         """在当前主桌面弹出真实 Win32 灵动岛预览当前缩放、透明度与停靠位置，到期自动收起。"""
@@ -1063,7 +1146,7 @@ class Guide:
         sh = ct.windll.user32.GetSystemMetrics(1) or 1080
         screen_rect = (0, 0, sw, sh)
         user_scale = getattr(r.pad, 'hud_scale', 1.0)
-        scale = min(2.0, max(0.75, min(sw / 1760, sh / 990) * user_scale))
+        scale = _island_scale(screen_rect, r.pad.position, user_scale)
         ui = Island(scale)
         plain = r.pad.mode == '仅箭头'
         text = '' if plain else '旧港区 · 精工宝箱   沿街 36米 ↑4m'
@@ -1083,7 +1166,6 @@ class Guide:
                         badge=badge, text_layer=text_im, minus_layer=minus_img, bg_alpha=bg_alpha)
         left, top = place(screen_rect, frame.size, r.pad.position, head.height)
         self.surface.present(frame, (left, top))
-        self.bounds = (left, top, left + frame.width, top + frame.height)
         self._preview_end = time.monotonic() + max(1.0, seconds)
 
         def finish():
@@ -1092,7 +1174,7 @@ class Guide:
                 return
             if self.surface and self.bounds:
                 gui.ShowWindow(self.surface.hwnd, wc.SW_HIDE)
-            self.bounds = None
+                self.surface.bounds = None
             self._preview_end = 0.0
 
         self._preview_job = r.root.after(round(max(1.0, seconds) * 1000), finish)

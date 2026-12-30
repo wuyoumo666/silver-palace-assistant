@@ -503,8 +503,8 @@ def perform_action(r, action: str, payload: dict) -> dict:
         r.pad.save()
         r.last_drawn = None
         if r.live and r.play.hwnd:
-            r.guide.present()
-        return {'message': '灵动岛已停靠至小地图左侧竖栏' if pos == 'left' else '灵动岛已重置至默认推荐位（小地图右侧）'}
+            r.guide.reposition()
+        return {'message': '灵动岛已停靠至小地图左侧竖栏' if pos == 'left' else '灵动岛已恢复默认位置（顶部居中）'}
 
     if action == 'set_hud_lock':
         enabled = bool(payload.get('enabled', False))

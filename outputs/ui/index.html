@@ -1614,7 +1614,7 @@
         </div>
         <div>
           <div class="brand-title">寻宝雷达</div>
-          <div class="brand-sub" id="brandVer">白银之城 · v0.3.1</div>
+          <div class="brand-sub" id="brandVer">白银之城 · v0.4.0</div>
         </div>
       </div>
 
@@ -1991,10 +1991,10 @@
             <div class="setting-row">
               <div>
                 <div class="setting-name">灵动岛停靠位置</div>
-                <div class="setting-desc" id="islandPosDesc">进游戏可直接拖到任意位置；拖歪了点右侧可一键归位</div>
+                <div class="setting-desc" id="islandPosDesc">进游戏后可自由拖动，拖到顶部中间松手即可归位</div>
               </div>
               <div class="segment" id="islandPosSegment">
-                <button class="active" data-pos="default" onclick="setIslandPosition('default', this)">默认（小地图旁）</button>
+                <button class="active" data-pos="default" onclick="setIslandPosition('default', this)">默认（顶部居中）</button>
                 <button data-pos="left" onclick="setIslandPosition('left', this)">左侧竖栏</button>
               </div>
             </div>
@@ -2166,7 +2166,7 @@
   }
 
   const state = {
-    version: '0.3.1',
+    version: '0.4.0',
     theme: 'dark',
     live: false,
     status: '手动地图',
@@ -2483,8 +2483,8 @@
     const posDesc = document.getElementById('islandPosDesc');
     if (posDesc) {
       posDesc.textContent = state.islandPosition === 'custom'
-        ? '当前处于手动拖动自定义位置，点击「默认（小地图旁）」可一键归位'
-        : '进游戏可直接拖到任意位置；拖歪了点右侧可一键归位';
+        ? '当前处于手动拖动自定义位置，点击「默认（顶部居中）」可一键归位'
+        : '进游戏后可自由拖动，拖到顶部中间松手即可归位';
     }
     document.querySelectorAll('#displaySegment button').forEach(b => b.classList.toggle('active', b.dataset.mode === state.displayMode));
     document.querySelectorAll('#ocrSegment button').forEach(b => b.classList.toggle('active', b.dataset.ocr === state.ocrPreferred));
@@ -2975,7 +2975,7 @@
       apiAction('set_island_position', { position: pos }).catch(err => showToast(err.message));
       return;
     }
-    showToast(pos === 'left' ? '已设为左侧竖栏' : '已归位至小地图旁默认位置');
+    showToast(pos === 'left' ? '已设为左侧竖栏' : '灵动岛已归位到顶部中央');
   }
   function setOcrEngine(eng, btn) {
     btn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));

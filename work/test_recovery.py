@@ -51,8 +51,38 @@ def overlapping_lock(spots):
         for rows in (LOOT,LOW[:2],[]):
             assert not replay(spots,p,[(START,None),(frame(loot=rows),None)])
         assert not replay(spots,p,[(START,None),(frame('撬锁'),None),(frame(loot=LOW),None)])
-    assert not replay(spots,replace(p,x=1692),[(START,None),(frame(loot=LOW),None,p)])
-    print('PASS BC1107 with SF1106 present from start, new lock, wrong or incomplete reward')
+    assert replay(spots,replace(p,x=1692),[(START,None),(frame(loot=LOW),None,p)])==[n]
+    precious = ['反应釜晶体×20','盎司×4000','声望×40']
+    for category,lock,rows in (('精工','保险箱',LOOT),('珍藏','密码箱',precious),('珍藏','保险箱',precious)):
+        pair = {n:replace(spots[n],category=category),42:replace(spots[BY_ID['SF1106']],category=lock)}
+        assert not replay(pair,replace(p,x=1692),[(START,None),(frame(loot=rows),None,p)])
+        outside = replace(p,x=1695)
+        assert Tracker(pair).near_lock(outside,False) is None
+        assert not replay(pair,p,[(START,None),(frame(loot=rows),None,outside)])
+    print('PASS BC1107 with SF1106 overlap, same-tier locks, picking a lock, wrong or incomplete reward')
+
+
+def image_and_text_overlap(r,g):
+    from test_auto_scale import MINI
+    with patch.dict(g,HAS_TEMPLATES=True),patch.object(r,'observe'),patch('time.monotonic') as clock:
+        for key,dx,dy,rows in (('BC1107',7,0,LOW),('FC0201',0,7,LOOT)):
+            r.reset_scan()
+            n = BY_ID[key]
+            s = r.plan.spots[n]
+            start = Fix(round(s.x)+dx,round(s.y)+dy,0,.72)
+            r.fix = Fix(round(s.x),round(s.y),0,.72)
+            assert r.tracker.near_lock(start,False) is None and r.tracker.near_lock(r.fix,False)
+            assert not r.tracker.feed(START,start,False,10,set())
+            clock.return_value = 10.2
+            r.tracker.record_position(r.fix,10.1)
+            r.observer.arm(n,10.2)
+            r.sync_candidates()
+            assert r.tracker.chest==((n,),10.2) and r.observer.pending
+            clock.return_value = 10.3
+            r.track_chests(MINI,42,stationary=True)
+            assert r.observer.pending and r.tracker.feed(frame(loot=rows),r.fix,False,10.5,set())[0]==n
+        r.reset_scan()
+    print('PASS image and text prompt timing and intervening distinct lock at both measured pairs')
 
 
 def precious_run(spots):
@@ -369,6 +399,7 @@ if __name__=='__main__':
         sprint(r.plan.spots)
         delayed_run(r.plan.spots)
         overlapping_lock(r.plan.spots)
+        image_and_text_overlap(r,g)
         precious_run(r.plan.spots)
         slow_reader(r,g)
         crossing(r.plan.spots)

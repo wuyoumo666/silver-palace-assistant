@@ -11,7 +11,7 @@ import urllib.request
 import zlib
 from pathlib import Path
 
-APP_VERSION = '0.3.1'
+APP_VERSION = '0.4.0'
 REPO_SLUG = 'wuyoumo666/silver-palace-assistant'
 RELEASE_API = f'https://api.github.com/repos/{REPO_SLUG}/releases/latest'
 RELEASE_PAGE = f'https://github.com/{REPO_SLUG}/releases'

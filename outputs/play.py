@@ -3,7 +3,6 @@ import ctypes
 from ctypes import wintypes as wt
 import math
 from navigation import METRES
-from explore import CHESTS
 from atlas_data import ENTRIES, INFO
 from capture import game_window
 import time
@@ -12,6 +11,8 @@ import win32gui as gui
 from guide import PASS_THROUGH
 from gamepad import BUTTONS, HOLD
 from hotkeys import Hotkeys
+
+AREA_SECONDS = 3.8
 
 user32 = ctypes.windll.user32
 user32.GetWindowThreadProcessId.argtypes = (wt.HWND,ctypes.POINTER(wt.DWORD))
@@ -46,8 +47,9 @@ class Play:
         self.previewed: set[int] = set()
         self.helped: set[int] = set()
         self.search = self.help_target = None
-        self.zone = self.arriving = self.area_note = ''
-        self.arrived_at = self.area_until = 0.
+        self.zone = self.arriving = ''
+        self.arrived_at = 0.
+        self.area_progress = ((0, 0), (0, 0))
         self.scene_id = None
         self.scene_entry = ''
         self.quest_shown = None
@@ -91,6 +93,11 @@ class Play:
         t = time.monotonic() if now is None else now
         return max(0.0, min(1.0, (self.until - t) / self.peek_total))
 
+    def collapse(self) -> None:
+        self.peek = None
+        self.until = self.peek_total = 0.
+        self.r.last_drawn = None
+
     def locating(self) -> bool:
         return self.r.live and not self.r.fix and time.monotonic()<self.locate_until
 
@@ -121,7 +128,7 @@ class Play:
         self.peek = self.approach = self.scene_id = None
         self.peek_total = 0.
         self.search = self.help_target = None
-        self.area_note = self.arriving = ''
+        self.arriving = ''
         self.r.pad.record(None)
         self.r.pad.reset()
         self.r.last_drawn = None
@@ -449,6 +456,8 @@ class Play:
         r = self.r
         self.device = device
         self.device_explicit = True
+        if self.peek=='area':
+            self.collapse()
         if action=='menu':
             self.toggle()
             return
@@ -504,6 +513,8 @@ class Play:
         r.render()
 
     def notify(self,text):
+        if self.peek=='area':
+            self.collapse()
         self.r.notice = text
         self.r.reward_until = time.monotonic()+1.6
 
@@ -548,7 +559,7 @@ class Play:
             return False
         key = (n,r.tracker.step)
         if (self.hwnd and r.hud and self.mode=='精简' and not self.pending_game
-                and self.peek in (None,'quest','scene') and not self.hint and not r.reward_active()
+                and self.peek in (None,'quest','scene','area') and not self.hint and not r.reward_active()
                 and key!=self.quest_shown):
             # 任务名仍在但步骤文字暂时消失时，不重复弹出同一份攻略。
             if not self.quest_shown or self.quest_shown[0]!=n or key[1] is not None:
@@ -557,27 +568,49 @@ class Play:
                 self.approach = None
         return self.peek=='quest'
 
-    def update_area(self, now: float):
+    @property
+    def area_note(self) -> str:
+        return f'您已进入 {self.zone}' if self.peek=='area' else ''
+
+    def area_counts(self, index: int) -> tuple[tuple[int,int],tuple[int,int]]:
+        # 只在跨区时统计一次。与探查开关共用宝箱集合，推测和延后均不计入完成。
+        plan,done = self.r.plan,set(self.r.done)
+        boxes = collected = tasks = completed = 0
+        for n,spot in plan.spots.items():
+            if spot.area!=index or spot.underground:
+                continue
+            if n in plan.chests:
+                boxes += 1
+                collected += n in done
+            else:
+                tasks += 1
+                completed += n in done
+        return (collected,boxes),(completed,tasks)
+
+    def area_blocked(self) -> bool:
+        r,t = self.r,self.r.tracker
+        obs = vars(r).get('observer')
+        return bool(not r.live or not r.hud or r.minimized or self.pending_game or self.hint
+                    or r.reward_active() or r.password or r.atlas.entry or (r.boxes and r.boxes[0][0]<=16)
+                    or r.fast_target is not None or t.chest or t.lock or t.last_event or t.wall or t.scene
+                    or t.code_exit or t.safe_exit or t.street_watch or t.package_entry or t.festival_watch
+                    or time.monotonic()-t.last_loot<1.2
+                    or (t.watch and t.watch.started is not None) or (obs and obs.awaiting_reward()))
+
+    def update_area(self, now: float) -> None:
         r = self.r
         area = r.current_area() if self.hwnd and self.mode=='精简' and r.fix and r.fix.score>=.6 else ''
-        if self.area_note and (now>=self.area_until or area!=self.zone):
-            self.area_note = ''
-            r.last_drawn = None
+        if self.peek=='area' and (now>=self.until or area!=self.zone or self.area_blocked()):
+            self.collapse()
         if area!=self.arriving:
             self.arriving,self.arrived_at = area,now
         if not area or area==self.zone or now-self.arrived_at<1.5 or area not in r.areas:
             return
         previous,self.zone = self.zone,area
-        if not previous:
+        if not previous or self.peek or self.area_blocked():
             return
-        index = r.areas.index(area)
-        done = set(r.done)
-        counts = [s.category for n,s in r.plan.spots.items()
-                  if s.area==index and not s.underground and n not in done]
-        boxes = sum(counts.count(k) for k in CHESTS)
-        quests = counts.count('差事')+counts.count('轶闻')
-        self.area_note = (f'未确认  箱{boxes}  ' if r.pad.chests else '未确认  ')+f'任务{quests}'
-        self.area_until = now+3
+        self.area_progress = self.area_counts(r.areas.index(area))
+        self.peek,self.until,self.peek_total = 'area',now+AREA_SECONDS,AREA_SECONDS
         r.last_drawn = None
 
     def search_help(self, n: int, now: float):
@@ -602,6 +635,8 @@ class Play:
 
     def preview_scene(self):
         n = self.nearby_scene()
+        if self.peek=='area' and n is not None:
+            self.collapse()
         if self.help_target and (n!=self.help_target or self.peek!='detail'):
             if self.peek=='detail':
                 self.peek = None
@@ -632,9 +667,7 @@ class Play:
             tracker.current = tracker.step = tracker.last_goal = None
             self.r.last_drawn = None
         if self.peek and time.monotonic()>=self.until:
-            self.peek = None
-            self.peek_total = 0.
-            self.r.last_drawn = None
+            self.collapse()
 
     def window(self,kind):
         if kind==self.frame:

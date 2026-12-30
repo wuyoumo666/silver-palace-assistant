@@ -138,8 +138,13 @@ def street(spots):
     for miss in (None,replace(P,score=.42)):
         assert play(spots,P,[(1,EMPTY),(1.25,EMPTY,miss),(1.6,pickup)])==[LP]
         assert not play(spots,P,[(1,EMPTY),(1.25,pickup,miss),(1.6,pickup)])
-        assert not play(spots,P,[(1,EMPTY),(1.25,EMPTY,miss),(1.9,pickup)])
-        assert not play(spots,P,[(1,EMPTY),(1.25,EMPTY,miss),(1.4,EMPTY,miss),(1.6,pickup)])
+        assert play(spots,P,[(1,EMPTY),(1.25,EMPTY,miss),(1.9,pickup)])==[LP]
+        covered = [(1,EMPTY),(1.25,EMPTY,miss),(1.4,EMPTY,miss)]
+        assert play(spots,P,covered+[(1.6,pickup)])==[LP]
+        assert play(spots,P,covered+[(1.7,EMPTY,miss),(2.19,pickup)])==[LP]
+        assert not play(spots,P,covered+[(1.55,EMPTY,miss),(1.75,EMPTY,miss),(1.9,pickup)])
+        assert not play(spots,P,covered+[(2.21,pickup)])
+        assert not play(spots,P,covered+[(1.6,pickup,miss),(1.8,pickup)])
     for miss in (None,replace(M,score=.33),replace(M,x=M.x-5)):
         start = [(1,EMPTY),(1.25,EMPTY),(1.5,EMPTY,miss)]
         paid = [(1.8,frame(loot=BASIC[:1])),(2.1,frame(loot=BASIC[1:]))]

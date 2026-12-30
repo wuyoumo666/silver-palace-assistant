@@ -12,6 +12,19 @@ def runs(bits):
     return zip(edges[::2],edges[1::2])
 
 
+def reward_text(text: str, scores: np.ndarray) -> str:
+    text = re.sub(r'^[蛊盘金盗]司(?=\s*[×xX]?\s*\d)','盎司',text)
+    # 四位整千数后偶尔多读一个背景笔画。只丢弃不可靠的金额，不截尾猜数。
+    if re.fullmatch(r'盎司[×xX][124]000[1-9]',text):
+        ids = scores.argmax(axis=1)
+        confidence = scores.max(axis=1)[(ids!=0) & (ids!=np.r_[-1,ids[:-1]])]
+        if len(confidence)==len(text) and min(confidence[-5:-1])>=.90 and confidence[-1]<.50:
+            return '盎司'
+    text = re.sub(r'^反应金晶体(?=\s*[×xX]?\s*\d)','反应釜晶体',text)
+    # ONNX 有时把左侧图标与「产望」一起读进名称。
+    return re.sub(r'^塑产望(?=\s*[×xX]?\s*\d)','声望',text)
+
+
 def lines(prob: np.ndarray, region: Image.Image):
     # 检测图只覆盖字心，左右和上下都要留出笔画，同行分开的奖励名和数字一起读。
     mask = prob > .32
@@ -136,10 +149,7 @@ class OfflineOCR:
                     if raw is not None:
                         raw[index].append(text)
                     if index==2:
-                        text = re.sub(r'^[蛊盘金盗]司(?=\s*[×xX]?\s*\d)','盎司',text)
-                        text = re.sub(r'^反应金晶体(?=\s*[×xX]?\s*\d)','反应釜晶体',text)
-                        # ONNX 有时把左侧图标与「产望」一起读进名称。
-                        text = re.sub(r'^塑产望(?=\s*[×xX]?\s*\d)','声望',text)
+                        text = reward_text(text,scores)
                     if index==3:
                         text = text.replace('开启定箱','开启宝箱')
                     result[index].append(text)

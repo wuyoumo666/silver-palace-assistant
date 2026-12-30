@@ -273,19 +273,20 @@ def icon_match(crop: np.ndarray) -> float:
 
 def clear_ground(patch: np.ndarray, base: np.ndarray, mask: np.ndarray | None = None) -> bool:
     # 空位必须看得到原来的路面或屋顶。扣除小幅整体亮度偏移以兼容昼夜/光影变化，被箭头或图标遮挡时不作判断。
+    if mask is not None and int(mask.sum()) < 188:
+        return False
     center = patch[9:26, 9:26]
     views = np.lib.stride_tricks.sliding_window_view(base, center.shape)
-    delta = views - center
-    if mask is None:
-        bias = np.clip(np.median(delta, axis=(-2, -1), keepdims=True), -16, 16)
-        diff = np.abs(delta - bias)
-        return bool(((diff.mean((-2, -1)) < 13) & ((diff > 38).mean((-2, -1)) < .055)).any())
-    if int(mask.sum()) < 188:
-        return False
-    masked = delta[:, :, mask]
-    bias = np.clip(np.median(masked, axis=-1, keepdims=True), -16, 16)
-    diff = np.abs(masked - bias)
-    return bool(((diff.mean(-1) < 13) & ((diff > 38).mean(-1) < .055)).any())
+
+    def matches(delta: np.ndarray) -> bool:
+        pixels = delta[...,mask] if mask is not None else delta.reshape(*delta.shape[:-2],-1)
+        bias = np.clip(np.median(pixels, axis=-1, keepdims=True), -16, 16)
+        diff = np.abs(pixels - bias)
+        return bool(((diff.mean(-1) < 13) & ((diff > 38).mean(-1) < .055)).any())
+
+    # 定位准确时先试正中一块，未命中再按原范围搜索全部偏移。
+    middle = views[views.shape[0]//2,views.shape[1]//2]
+    return matches(middle-center) or matches(views-center)
 
 
 # 小地图中央约 13 像素会被角色箭头遮住，不能用这部分判断宝箱消失。
@@ -308,6 +309,7 @@ class PassEvidence:
     origin: Fix
     positions: set[tuple[int,int]]
     misses: int = 0
+    entered: bool = False
 
 
 @dataclass
@@ -326,6 +328,8 @@ class Observer:
         self.report = report or (lambda *args: None)
         self.retry_until = 0.
         self.city = city if city.mode=='L' else city.convert('L')
+        self._aligned_fix: Fix | None = None
+        self._aligned: Image.Image | None = None
         self.points = points
         self.empty: dict[int, Evidence] = {}
         self.pass_clear: dict[int, PassEvidence] = {}
@@ -409,23 +413,30 @@ class Observer:
         self.pending = self.active = None
         return num
 
-    def classify(self, im: Image.Image, fix: Fix, dx: float, dy: float) -> str:
+    def aligned_city(self, fix: Fix) -> Image.Image:
+        # 只缓存干净底图。同一定位下所有点共用一次旋转，实景仍逐帧读取。
+        if self._aligned is None or self._aligned_fix!=fix:
+            tile = self.city.crop((fix.x-RADIUS,fix.y-RADIUS,fix.x+RADIUS,fix.y+RADIUS))
+            self._aligned = tile.resize((160,160)).rotate(-fix.angle,Image.Resampling.BILINEAR)
+            self._aligned_fix = fix
+        return self._aligned
+
+    def classify(self, im: Image.Image, fix: Fix, dx: float, dy: float, *, chest: bool=True) -> str:
         scale = 80 / RADIUS
         x, y = round(95.5 + dx * scale), round(95.5 + dy * scale)
         crop = im.crop((x-17, y-17, x+18, y+18))
         patch = np.asarray(crop.convert('L'), np.float32)
-        score = icon_score(patch)
-        if score > .73:
-            return 'box'
-        if score > .58:
-            return 'maybe'
+        if chest:
+            score = icon_score(patch)
+            if score > .73:
+                return 'box'
+            if score > .58:
+                return 'maybe'
         dist = math.hypot(dx,dy)
         if not MIN_PASS_DIST <= dist <= PASS_APPROACH_DIST:
             return 'unknown'
-        tile = self.city.crop((fix.x-54, fix.y-54, fix.x+54, fix.y+54))
-        aligned = tile.resize((160,160)).rotate(-fix.angle, Image.Resampling.BILINEAR)
         pos = (x-28, y-28, x-3, y-3)
-        base = np.asarray(aligned.crop(pos), np.float32)
+        base = np.asarray(self.aligned_city(fix).crop(pos), np.float32)
         mask = None
         if dist < 13:
             # 10~13 单位贴近中央箭头，排除半径 13px 内的角色箭头像素后再比对路面。
@@ -438,9 +449,7 @@ class Observer:
 
     def ground_error(self, im: Image.Image, fix: Fix) -> np.ndarray:
         # 先用箭头外侧的整块地图对齐，扣除小幅整体亮度偏移后再逐箱核对。
-        tile = self.city.crop((fix.x-54,fix.y-54,fix.x+54,fix.y+54))
-        aligned = tile.resize((160,160)).rotate(-fix.angle,Image.Resampling.BILINEAR)
-        base = np.asarray(aligned.crop((45,45,115,115)),np.float32)
+        base = np.asarray(self.aligned_city(fix).crop((45,45,115,115)),np.float32)
         patch = np.asarray(im.crop((64,64,128,128)).convert('L'),np.float32)
         delta = np.lib.stride_tricks.sliding_window_view(base,patch.shape)-patch
         bias = np.clip(np.median(delta[:,:,EXPOSED],axis=-1), -16, 16)
@@ -493,14 +502,15 @@ class Observer:
         for n,dist in clear.items():
             e = prior.get(n)
             if not e or not 0<=now-e.last<=.75 or now-e.start>3.2:
-                self.pass_clear[n] = PassEvidence(now,now,fix,{(fix.x,fix.y)})
-                continue
+                e = PassEvidence(now,now,fix,set())
             self.pass_clear[n] = e
             # 慢走时连续几帧可能落在同一整数坐标。续接时间，但不重复计位置。
             e.last = now
             e.misses = 0
             e.positions.add((fix.x,fix.y))
-            if (dist<=MAX_PASS_DIST and len(e.positions)>=4 and now-e.start>=.44
+            # 普通箱仍须当前帧在内圈。固定图标点走出内圈后仍可用外圈的清晰帧补足步数。
+            e.entered = dist<=MAX_PASS_DIST or (e.entered and n not in self.tiers)
+            if (e.entered and len(e.positions)>=4 and now>=e.start+.44
                     and math.hypot(fix.x-e.origin.x,fix.y-e.origin.y)>=3):
                 empty.add(n)
                 del self.pass_clear[n]
@@ -532,7 +542,11 @@ class Observer:
                 self.away[n] = True
                 self.empty.pop(n,None)
         clustered = len(local)>1 and local[1][0]<=10
-        has_prompt = self.watch_prompt(local,ignored,prompt,fix,now,result)
+        has_prompt = False
+        if prompt is not None:
+            has_prompt = self.watch_prompt(local,ignored,prompt,fix,now,result)
+        else:
+            self.active = None
         # 小地图只有平面位置。站在箱子上方、下方或隔墙时同样没有交互提示。
         for dist, num, dx, dy, *_ in boxes:
             if dist > 35:

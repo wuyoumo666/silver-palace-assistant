@@ -307,6 +307,7 @@ def test_web_panel_api():
         assert s6['state']['island_position'] == 'left' and r.pad.position == 'left'
         s7 = req_json('/api/action', {'action': 'set_island_position', 'payload': {'position': 'default'}})
         assert s7['state']['island_position'] == 'default' and r.pad.position is None
+        assert '顶部居中' in s7['message']
         # 新增灵动岛前端设置：鼠标穿透、缩放、透明度、桌面真机试弹
         s8 = req_json('/api/action', {'action': 'set_hud_lock', 'payload': {'enabled': True}})
         assert s8['state']['hud_lock'] is True and r.pad.hud_lock is True
@@ -558,7 +559,9 @@ def test_spring_island():
     from gamepad import Controls
     with tempfile.TemporaryDirectory() as td2:
         cp = Path(td2) / 'controls.json'
+        cp.write_text('{"position":null}', encoding='utf8')
         c = Controls(cp)
+        assert c.position is None
         c.hud_lock = True
         c.hud_scale = 1.2
         c.hud_alpha = 0.7
@@ -577,6 +580,7 @@ def test_hud_interactions():
     from locator import Fix
 
     r, g, tmp = create()
+    panel = None
     try:
         # 1. 纯键鼠（未检测到手柄端口）默认显示键鼠键帽
         r.pad.device.port = None
@@ -605,13 +609,22 @@ def test_hud_interactions():
 
         # 3. 鼠标穿透动态切换 + 展开态点 minus / 右键只收起卡片不最小化主窗
         left = win32api.GetSystemMetrics(76) + win32api.GetSystemMetrics(78) + 220
-        fg = gui.GetForegroundWindow()
         r.ui.chests()
         r.manual(Fix(1248, 1691, 288, 0.66))
         r.frame_rect = (left, 0, 1920, 1080)
         r.live = True
         r.status = '已定位'
         r.render()
+        # Tk 初始化可能短暂改变前台。等面板就绪再绑定，避免用已失效的旧句柄。
+        r.root.update_idletasks()
+        fg = gui.GetForegroundWindow()
+        if not fg or fg == r.play.panel():
+            panel = gui.CreateWindowEx(wc.WS_EX_TOOLWINDOW, 'Static', 'Radar HUD input test',
+                                       wc.WS_POPUP, left, 20, 120, 80, 0, 0, 0, None)
+            gui.ShowWindow(panel, wc.SW_SHOW)
+            r.play.activate(panel)
+            fg = panel
+        assert gui.GetForegroundWindow() == fg
         r.play.focus(fg)
         r.play.peek = 'map'
         r.play.until = time.monotonic() + 7.0
@@ -619,6 +632,7 @@ def test_hud_interactions():
         r.update_guide()
         hud = r.guide
         assert hud.surface is not None
+        assert gui.GetForegroundWindow() == fg
         hwnd = hud.surface.hwnd
         assert not (gui.GetWindowLong(hwnd, wc.GWL_EXSTYLE) & wc.WS_EX_TRANSPARENT)
 
@@ -644,6 +658,8 @@ def test_hud_interactions():
         print('PASS hud_interactions (passthrough, collapse-vs-minimize, hold progress, active_device)')
     finally:
         r.guide.close()
+        if panel:
+            gui.DestroyWindow(panel)
         r.root.destroy()
         tmp.cleanup()
 

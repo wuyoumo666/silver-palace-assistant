@@ -103,7 +103,9 @@ def windows(r,g):
     surface=hud.surface
     h=surface.hwnd
     mx,my,mw,mh=map_box(r.frame_rect)
-    assert hud.bounds[0]>mx+mw and hud.bounds[1]==my
+    x1,y1,x2,y2=hud.bounds
+    assert x1>mx+mw+round(mw*.45) and x1==left+(1600-(x2-x1))//2
+    assert y1==round(10*1600/1920) and y2<=round(60*1600/1920) and hud._is_centered_anchor()
     assert '福荣区' in hud._head_args[1]
     assert gui.SendMessage(h,wc.WM_MOUSEACTIVATE,0,0)==3
     def send(msg,x,y):
@@ -112,11 +114,17 @@ def windows(r,g):
         start=gui.GetWindowRect(h)
         send(wc.WM_LBUTTONDOWN,15,15)
         send(wc.WM_MOUSEMOVE,x-start[0]+15,y-start[1]+15)
+        assert gui.GetWindowRect(h)==hud.bounds and hud.bounds[:2]==(x,y)
         send(wc.WM_LBUTTONUP,15,15)
         hud.pointer()
         assert gui.GetWindowRect(h)==hud.bounds
     drag(left+4,32)
-    assert hud.bounds[2]<mx and r.pad.position=='left'
+    assert hud.bounds[2]<mx and r.pad.position=='left' and not hud._is_centered_anchor()
+    drag(mx+mw+8,my)
+    assert r.pad.position is not None and hud.bounds[0]>=mx+mw+round(mw*.45)
+    drag(left+600,25)
+    assert r.pad.position is None and hud._is_centered_anchor() and hud.bounds==(x1,y1,x2,y2)
+    assert Controls(r.pad.path).position is None
     drag(left+840,430)
     assert hud.bounds[:2]==(left+840,430)
     assert Controls(r.pad.path).position==r.pad.position
