@@ -14,9 +14,9 @@
 
 <br>
 
-<img src="docs/04-ingame-island-nav.gif" width="880" alt="游戏内原生 Win32 灵动岛在小地图旁实时指路，跑动与切换目标时方向箭头和距离实时更新">
+<img src="docs/04-ingame-island-nav.gif" width="880" alt="游戏内原生 Win32 灵动岛实时指路，跑动与切换目标时方向箭头和距离实时更新">
 
-<sub>游戏内实录 · 原生 Win32 逐像素透明灵动岛悬浮于小地图旁，跑动切换目标时箭头与距离实时更新，不抢游戏焦点</sub>
+<sub>游戏内实录 · 原生 Win32 逐像素透明灵动岛实时指路，跑动切换目标时箭头与距离实时更新，不抢游戏焦点（录自旧版侧边停靠位，v0.4.0 起默认已升级为顶部居中悬浮）</sub>
 
 </div>
 
@@ -24,12 +24,20 @@
 
 ## 界面与动态演示
 
-### 游戏内灵动岛：弹簧展开、自动消点与多形态
+### 游戏内灵动岛：顶部居中、跨区双进度环与弹簧展开
+
+<div align="center">
+  <img src="docs/island-v040-area.png" width="880" alt="v0.4.0 原生 Win32 灵动岛像素渲染效果：顶部居中指路胶囊、自动消点翡翠绿确认与跨区展开双进度环">
+  <br>
+  <sub>v0.4.0 原生灵动岛核心升级 · 默认顶部居中不挡小地图与 [H] 图鉴，进入新地表城区自动展开 4× 超采样宝箱/任务双进度环</sub>
+</div>
+
+<br>
 
 <div align="center">
   <img src="docs/02-dynamic-island.gif" width="820" alt="灵动岛二阶弹簧动画演示：从紧凑胶囊展开地图路线、触发翡翠绿自动消箱提示与仅箭头模式">
   <br>
-  <sub>设置页内置「灵动岛实时实验室」演示 · 二阶物理弹簧展开/收起、自动消点翡翠绿确认（+1）与仅箭头模式</sub>
+  <sub>设置页内置「灵动岛实时实验室」演示 · 二阶物理弹簧展开/收起、自动消点翡翠绿确认（+1）与默认顶部居中停靠设置</sub>
 </div>
 
 ### 毛玻璃一体化桌面端（自动适配深 / 浅色主题）
@@ -71,7 +79,7 @@
 | 特性 | 说明 |
 | :--- | :--- |
 | **开箱与任务自动消点** | 结合小地图与双引擎文字识别（Windows 识别优先，不可用时自动无缝回退内置离线 ONNX），开箱、开锁、邮筒、迷失包裹、互动墙、重现街景/解谜与差事/轶闻完成后自动记录，漏记支持快捷键补记与随时撤销。 |
-| **无侵入原生灵动岛** | 采用原生 Win32 逐像素透明窗与二阶物理弹簧，不抢焦点、低耗时零句柄泄漏；沿主街规划多站路线、走偏就近重排，靠近目标自动弹出实景参考、地下入口与楼层提示，并在地图中为配对机关与精工箱画连线。 |
+| **无侵入原生灵动岛** | 采用原生 Win32 逐像素透明窗与二阶物理弹簧，默认**顶部居中悬浮**不挡小地图、`[H]` 图鉴与识别区，低耗时零句柄泄漏；跨区自动展开「您已进入 `<区名>`」与**本区宝箱/任务双进度环**并在近点/交互时自动避让；沿主街规划多站路线、走偏就近重排，靠近目标自动弹出实景参考、楼层提示与配对机关连线。 |
 | **路过空位自动跳过** | 扫图遇到以前收集过的老空位，小地图未见图标时自动先延后跳过（支持普通宝箱及邮筒、迷失包裹、节庆箱、锁箱、独立解谜 6 类地表固定图标）；普通宝箱停稳看清后自动标为疑似已开，再次看到图标或触发交互时自动恢复。 |
 | **毛玻璃单窗口与离线可用** | 零重型依赖的本地一体化桌面端（支持深/浅双磨砂主题），不开游戏也能使用交互大地图、离线任务簿、34+ 分类筛选与零服务器 `SP1-` 路线分享码；也保留 `--classic` 经典悬浮栏入口。 |
 | **多存档、倒计时与防丢备份** | 支持本地多账号存档一键切换、可刷新采集物 24 小时独立冷却倒计时（`respawn.json`）；导入或批量改写进度前自动滚动留存近 10 份本地备份，支持 Gucia Library 进度双向导入导出。 |
@@ -180,11 +188,14 @@
 
 ```powershell
 python -B -X utf8 work/test_library.py
-python -B -X utf8 work/test_v020.py
-python -B -X utf8 work/test_enhancements.py
+python -B -X utf8 work/test_island.py
+python -B -X utf8 work/test_surface_deferred.py
+python -B -X utf8 work/test_field_offsets.py
+python -B -X utf8 work/test_field_rewards.py
+python -B -X utf8 work/test_recognition_channels.py
+python -B -X utf8 work/test_smart_route.py
+python -B -X utf8 work/test_roads.py
 python -B -X utf8 work/test_batch2.py
-python -B -X utf8 work/test_deferred.py
-python -B -X utf8 work/test_street.py
 python -B -X utf8 work/test_recovery.py
 ```
 

@@ -10,6 +10,7 @@
 
 /docs/*
 !/docs/island-gamepad.png
+!/docs/island-v040-area.png
 !/docs/04-ingame-island-nav.gif
 !/docs/02-dynamic-island.gif
 !/docs/01-overview-theme.gif
